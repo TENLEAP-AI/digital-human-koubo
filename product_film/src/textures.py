@@ -17,7 +17,7 @@ Image.MAX_IMAGE_PIXELS = None
 
 TILE_M = 0.42
 RES = 8192
-MAX_DEPTH_MM = 1.4
+MAX_DEPTH_MM = 0.9
 PX_MM = TILE_M * 1000 / RES       # ~0.051 mm / px
 
 
@@ -77,7 +77,7 @@ def generate(out):
     os.makedirs(out, exist_ok=True)
     yy = (np.arange(RES, dtype=np.float32) / RES)[:, None]
     # ---- bedding coordinate: y warped by elongated noise (layers run along x)
-    warp = fnoise(1, 160, 40, octaves=3) * 0.020 + fnoise(2, 30, 9, octaves=2) * 0.0035
+    warp = fnoise(1, 220, 60, octaves=3) * 0.0075 + fnoise(2, 34, 9, octaves=2) * 0.0022
     v = yy + warp
     bands = sample_profile(band_profile(11), v)                    # -1..1 colour layering
     bands2 = sample_profile(band_profile(12, octs=((9, 1), (23, .8), (61, .6), (170, .4))), v + 0.31)
@@ -128,12 +128,12 @@ def generate(out):
     white = np.array([0.78, 0.740, 0.675], np.float32)
     t1 = sstep(bands, -0.7, 0.8)[..., None]
     col = ivory * (1 - t1) + cream * t1
-    t2 = (sstep(bands2, 0.30, 0.95) * 0.85)[..., None]
+    t2 = (sstep(bands2, 0.52, 0.78) * 0.80)[..., None]
     col = col * (1 - t2) + tan * t2
-    t3 = (sstep(-bands2 + 0.3 * cloud, 0.45, 1.0) * 0.6)[..., None]
+    t3 = (sstep(-bands2 + 0.25 * cloud, 0.55, 0.85) * 0.55)[..., None]
     col = col * (1 - t3) + white * t3
     del t1, t2, t3, bands, bands2
-    col *= (1 + 0.045 * cloud + 0.03 * grain + 0.02 * micro)[..., None]
+    col *= (1 + 0.025 * cloud + 0.035 * grain + 0.025 * micro)[..., None]
     # crystalline flecks (calcite) – sparse lighter specks
     fleck = np.clip((fnoise(10, 0.6, 0.5) - 2.2) / 0.6, 0, 1)[..., None]
     col = col * (1 - 0.25 * fleck) + white * 0.25 * fleck
@@ -143,7 +143,7 @@ def generate(out):
     col = col * (1 - fm) + fillcol * fm
     # open pits: darker, warmer (dust in the cavity) – geometric shading adds on top
     dk = np.clip(depth * 1.4, 0, 1)[..., None]
-    col = col * (1 - 0.16 * dk) * (1 - dk * np.array([0.0, 0.03, 0.07], np.float32))
+    col = col * (1 - 0.05 * dk) * (1 - dk * np.array([0.0, 0.02, 0.05], np.float32))
     col = np.clip(col, 0, 1)
     np.power(col, 1 / 2.4, out=col)   # gamma approx of sRGB, in place
     col *= 1.055; col -= 0.055; np.clip(col, 0, 1, out=col)
