@@ -130,13 +130,13 @@ def camera_state(shot, f, W):
         em, et, up = frame_axes(W)
         mid = wpt(W, (0.0, -30.5, 0.0))
         phi = math.radians(lerp(50.0, 58.0, e))        # angle off the cord axis, seen from outside the ring
-        el = math.radians(lerp(17.0, 19.0, e))
+        el = math.radians(lerp(29.0, 32.0, e))
         d = (et * math.cos(phi) - em * math.sin(phi)) * math.cos(el) + up * math.sin(el)
         tgt = mid + et * lerp(-0.001, 0.0015, e)
         loc = tgt + d * lerp(0.106, 0.100, e)
         loc += drift(14, tsec, 0.00008)
-        fa = (wpt(W, (4.1, -33.0, 1.0)) - loc).length      # front keeper, outer face
-        fb = (wpt(W, (-4.1, -33.0, 1.0)) - loc).length     # rear keeper, outer face
+        fa = (wpt(W, (4.1, -32.2, 2.2)) - loc).length      # front keeper, top/outer edge
+        fb = (wpt(W, (-4.1, -32.2, 2.2)) - loc).length     # rear keeper, top/outer edge
         k = sstep((tc - 0.33) / 0.36)                      # hold rear, pull, hold front
         focus = lerp(fb, fa, k)
         breathe_ref = (fa + fb) / 2
@@ -158,20 +158,20 @@ def camera_state(shot, f, W):
         focus = h - 0.004
         return dict(loc=loc, quat=q, lens=lens, focus=focus, fstop=fstop)
     elif n == 'S7_hero':
-        lens, fstop = 85.0, 4.5
+        lens, fstop = 85.0, 6.3
         e = ease_out(tc, 2.2) + (t - tc) * 0.0
         em, et, up = frame_axes(W)
         centre = wpt(W, (0.0, 4.0, 0.0))
         az = lerp(-22.0, -15.0, e)
         el_ = lerp(21.0, 23.0, e)
-        dist = lerp(0.545, 0.485, e)
+        dist = lerp(0.50, 0.445, e)
         loc = orbit(W, centre, az, el_, dist)
         # aim to the right of the product so it sits on the left third
         view = (centre - loc).normalized()
         right = view.cross(up).normalized()
         tgt = centre + right * lerp(0.050, 0.046, e) + up * 0.004
         loc += drift(17, tsec, 0.00015)
-        focus = (wpt(W, (0, 30.0, 0)) - loc).length + 0.012
+        focus = (wpt(W, (0, 31.0, 0)) - loc).length + 0.003
         breathe_ref = 0.5
     else:
         raise KeyError(n)

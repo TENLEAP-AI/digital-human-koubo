@@ -123,6 +123,23 @@ def maprange(nt, val, a, b, c, d, clamp=True):
     return n.outputs['Result']
 
 
+def mix_color(nt, fac, a, b, blend='MIX'):
+    """Colour mix with explicit colour sockets (ShaderNodeMix has float, vector
+    and colour sockets that share the names A / B / Result)."""
+    n = nt.nodes.new('ShaderNodeMix')
+    n.data_type = 'RGBA'
+    n.blend_type = blend
+    def setin(idx, v):
+        if isinstance(v, (int, float)):
+            n.inputs[idx].default_value = v
+        elif isinstance(v, tuple):
+            n.inputs[idx].default_value = v
+        else:
+            nt.links.new(v, n.inputs[idx])
+    setin(0, fac); setin(6, a); setin(7, b)
+    return n.outputs[2]
+
+
 def bump(nt, height, strength, distance, normal=None):
     b = nt.nodes.new('ShaderNodeBump')
     b.inputs['Strength'].default_value = strength
@@ -187,7 +204,7 @@ def mat_silicone(name):
     uv = tc.outputs['UV']
     base = (0.405, 0.325, 0.272, 1)
     var = noise(nt, obj, 260.0, detail=3, rough=0.55)
-    col = ramp(nt, var.outputs['Fac'], [(0.3, (0.285, 0.232, 0.196, 1)), (0.7, (0.310, 0.254, 0.216, 1))])
+    col = ramp(nt, var.outputs['Fac'], [(0.3, (0.232, 0.188, 0.158, 1)), (0.7, (0.255, 0.208, 0.176, 1))])
     # dust specks: sparse voronoi cells
     vor = N(nt, 'ShaderNodeTexVoronoi', feature='F1')
     vor.inputs['Scale'].default_value = 3300.0
@@ -199,11 +216,7 @@ def mat_silicone(name):
     sizev = maprange(nt, sep.outputs[1], 0, 1, 0.000018, 0.00006)
     near = math_node(nt, 'LESS_THAN', vor.outputs['Distance'], sizev)
     speck = math_node(nt, 'MULTIPLY', sel, near)
-    mixc = N(nt, 'ShaderNodeMix', data_type='RGBA')
-    L(nt, math_node(nt, 'MULTIPLY', speck, 0.55), mixc.inputs['Factor'])
-    L(nt, col.outputs[0], mixc.inputs['A'])
-    mixc.inputs['B'].default_value = (0.78, 0.76, 0.72, 1)
-    L(nt, mixc.outputs['Result'], b.inputs['Base Color'])
+    L(nt, mix_color(nt, math_node(nt, 'MULTIPLY', speck, 0.55), col.outputs[0], (0.78, 0.76, 0.72, 1)), b.inputs['Base Color'])
     b.inputs['Subsurface Weight'].default_value = 0.18
     b.inputs['Subsurface Radius'].default_value = (1.0, 0.62, 0.42)
     b.inputs['Subsurface Scale'].default_value = 0.0007
@@ -256,11 +269,7 @@ def mat_pearl(name):
                                             (0.60, (0.885, 0.89, 0.865, 1)),
                                             (0.76, (0.955, 0.93, 0.915, 1))])
     hue = ramp(nt, band.outputs['Fac'], [(0.3, (1.0, 0.955, 0.965, 1)), (0.5, (1, 1, 1, 1)), (0.7, (0.955, 1.0, 0.98, 1))])
-    mulc = N(nt, 'ShaderNodeMix', data_type='RGBA', blend_type='MULTIPLY')
-    mulc.inputs['Factor'].default_value = 1.0
-    L(nt, colr.outputs[0], mulc.inputs['A'])
-    L(nt, hue.outputs[0], mulc.inputs['B'])
-    base_col = mulc.outputs['Result']
+    base_col = mix_color(nt, 1.0, colr.outputs[0], hue.outputs[0], 'MULTIPLY')
     # platelet orientation -> gentle bump on the base layer only (coat stays optically flat)
     hgt = math_node(nt, 'ADD', math_node(nt, 'MULTIPLY', cloud.outputs['Fac'], 1.0),
                     math_node(nt, 'MULTIPLY', silk.outputs['Fac'], 0.05))
@@ -775,7 +784,7 @@ def setup_render():
         sc.view_settings.look = 'AgX - Medium High Contrast'
     except Exception:
         pass
-    sc.view_settings.exposure = -0.25
+    sc.view_settings.exposure = -0.5
     sc.display_settings.display_device = 'sRGB'
     sc.render.image_settings.file_format = 'PNG'
     sc.render.image_settings.color_mode = 'RGB'
