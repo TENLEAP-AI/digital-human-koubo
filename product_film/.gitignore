@@ -1,5 +1,9 @@
+# generated / intermediate data (final deliverables are added explicitly)
 assets/tex/
-blend/*.blend1
+blend/
+output/
 renders/
+farm/frames/
+farm/out/
 __pycache__/
 *.pyc

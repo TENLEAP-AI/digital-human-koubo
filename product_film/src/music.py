@@ -164,7 +164,8 @@ def main(out):
     fo = int(3.0 * SR); fade[-fo:] = np.cos(np.linspace(0, np.pi / 2, fo)) ** 2
     mix *= fade[:, None]
     # soft saturation + normalise to -1.5 dBFS peak
-    mix = np.tanh(mix * 1.6) / 1.6
+    mix *= 0.55 / np.abs(mix).max()          # keep the saturator in its gentle range
+    mix = np.tanh(mix * 1.15) / 1.15
     mix *= 10 ** (-1.5 / 20) / np.abs(mix).max()
     wavfile.write(out, SR, (mix * 32767).astype(np.int16))
     rms = 20 * np.log10(np.sqrt((mix ** 2).mean()))
