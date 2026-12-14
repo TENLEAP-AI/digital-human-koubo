@@ -7,7 +7,7 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
 parts = {k: v[:3] for k, v in P.build_all().items()}
 cols = dict(Plate=(0.8,0.45,0.35,1), Bezel=(0.8,0.45,0.35,1), KeeperA=(0.8,0.45,0.35,1), KeeperB=(0.8,0.45,0.35,1),
-            Pearl=(0.9,0.9,0.9,1), Strap=(0.4,0.33,0.28,1), Bar=(0.4,0.33,0.28,1))
+            Pearl=(0.9,0.9,0.9,1), StrapR=(0.4,0.33,0.28,1), StrapL=(0.4,0.33,0.28,1), Saddle=(0.8,0.45,0.35,1))
 for k,(V,F,UV) in parts.items():
     ob = make_mesh(k, V, F, UV)
     m = bpy.data.materials.new(k); m.use_nodes=True
