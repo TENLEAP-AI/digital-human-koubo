@@ -36,7 +36,7 @@ CFG = dict(
     wall_albedo=0.42,
     disp_half=0.135, disp_fine_half=0.05, disp_step=0.00011,
     leaf_seed=7,
-    dust_seed=21, dust_table_fibres=130, dust_table_specks=900, dust_sil_fibres=46, dust_sil_specks=380,
+    dust_seed=21, dust_table_fibres=130, dust_table_specks=380, dust_sil_fibres=46, dust_sil_specks=380,
 )
 
 
@@ -855,7 +855,7 @@ def build_dust(objs):
         r = 0.105 * math.sqrt(rng.random()); a = rng.uniform(0, 2 * math.pi)
         x, y = r * math.cos(a), r * math.sin(a)
         z = float(sample(np.array([x]), np.array([y]))[0])
-        add_speck(np.array([x, y, z]), up, rng.uniform(1.2e-5, 4.0e-5))
+        add_speck(np.array([x, y, z]), up, rng.uniform(7e-6, 2.2e-5))
 
     # --- on the product
     def surface_points(ob, count, top_bias):
@@ -911,7 +911,7 @@ def build_dust(objs):
     b = N(nt, 'ShaderNodeBsdfPrincipled')
     L(nt, b.outputs[0], out.inputs[0])
     oi = N(nt, 'ShaderNodeNewGeometry')
-    cr = ramp(nt, oi.outputs['Random Per Island'], [(0.0, (0.62, 0.60, 0.57, 1)), (0.6, (0.80, 0.79, 0.76, 1)),
+    cr = ramp(nt, oi.outputs['Random Per Island'], [(0.0, (0.34, 0.31, 0.27, 1)), (0.6, (0.56, 0.53, 0.48, 1)),
                                                     (0.85, (0.30, 0.33, 0.42, 1)), (1.0, (0.16, 0.14, 0.13, 1))])
     L(nt, cr.outputs[0], b.inputs['Base Color'])
     b.inputs['Roughness'].default_value = 0.55
