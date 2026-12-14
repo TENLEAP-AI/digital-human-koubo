@@ -1,0 +1,5 @@
+assets/tex/
+blend/*.blend1
+renders/
+__pycache__/
+*.pyc
