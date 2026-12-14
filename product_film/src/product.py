@@ -11,11 +11,13 @@ Parts
     Plate      thick, pillow-edged rose-gold bar that follows the ring
     Bezel      turned rose-gold housing (lathe) sunk through the bar, stepped lip
     Pearl      low-dome mother-of-pearl cabochon
-    Strap      ONE over-moulded silicone band: flat at the bar ends, necking
-               into a 4.2 mm round cord that runs all the way round
-    Bar        short separate length of the same cord lying against the outside
-               of the ring at the bottom, both ends free
-    KeeperA/B  two closed stadium-section sleeves that hold ring cord + bar
+    Saddle     slightly wider block that fairs the housing into the bar
+    StrapR     over-moulded silicone tail from the right bar end: flat at the
+               bar, necking into a 4 mm round cord; runs along the INNER row
+               at the bottom and ends in a free tip on the left
+    StrapL     the same from the left bar end; crosses to the OUTER row at the
+               bottom and ends in a free tip on the right (overlap closure)
+    KeeperA/B  two closed stadium-section sleeves that hold the two tails
 
 `assemble()` returns the parts in their RESTING pose on a horizontal table
 (z = 0): the rigid module rests on its bezel wall, the keepers lie flat, and the
@@ -26,8 +28,8 @@ import numpy as np
 MM = 0.001
 
 # ------------------------------------------------- dimensions (mm, measured)
-A_RING, B_RING, N_SUPER = 31.9, 26.6, 2.7      # centre-line superellipse
-CORD_R = 2.1
+A_RING, B_RING, N_SUPER = 32.0, 26.6, 2.18     # centre-line superellipse (nearly an ellipse)
+CORD_R = 2.0
 PLATE_X = 21.25                                # half chord of the metal bar
 PLATE_W, PLATE_T, PLATE_R = 3.85, 2.05, 1.15   # half width (Z), half thickness, edge radius
 PLATE_CROWN = 0.14
@@ -39,7 +41,9 @@ BAR_HALF = 9.9                                 # half length of the short bar (t
 PINCH = 0.045
 BEZEL_RO, BEZEL_RI = 6.65, 5.70
 PEARL_R = 5.66
-RIM_ABOVE = 2.5                                # rim height above the bar's outer face
+RIM_ABOVE = 1.55                               # rim height above the bar's outer face
+SADDLE_HALF = 8.1                              # half length of the saddle that fairs the housing into the bar
+TAIL_TIP = 9.9                                 # arclength of the tail tips beyond the bottom centre
 MODULE_TILT = np.radians(3.2)                  # resting tilt of the rigid module
 SAG_LEN = 30.0
 
@@ -228,14 +232,28 @@ def bulge_profile(s):
     return out
 
 
-def build_strap(m=160, ds=0.18):
-    """The moulded band: from the right bar end, down and round the bottom,
-    up to the left bar end.  Returns extra per-vertex arrays (u_min, s)."""
-    n = int(np.ceil(2 * S_J / ds)) + 1
-    s = np.linspace(S_J, -S_J, n)
-    P2 = CURVE.pos(s)
-    C, T, N = frames_from_polyline(P2)
-    u = np.minimum(S_J - s, s + S_J)                 # distance from the nearer junction
+def outer_offset(s):
+    """Outward offset of the left tail's centre line: it leaves the ring line
+    and settles on the outer row before it reaches the right tail's tip."""
+    k = smoothstep((s + 58.0) / 45.0)
+    return 2 * CORD_R * (1 - PINCH * pinch_profile(s)) * k
+
+
+def build_tail(side, m=160, ds=0.18):
+    """One moulded silicone tail.  side=+1: starts at the right bar end, runs
+    clockwise along the ring line (inner row) to a tip at s=-TAIL_TIP.
+    side=-1: starts at the left bar end, runs counter-clockwise, moves to the
+    outer row and ends at s=+TAIL_TIP.  Extra per-vertex arrays: u (distance
+    from the junction) and s (ring arclength)."""
+    s_end = -side * (TAIL_TIP - CORD_R)
+    n = int(np.ceil(abs(side * S_J - s_end) / ds)) + 1
+    s = np.linspace(side * S_J, s_end, n)
+    pos = CURVE.pos(s)
+    if side < 0:
+        _, n_in = CURVE.frame(s)
+        pos = pos - n_in * outer_offset(s)[:, None]
+    C, T, N = frames_from_polyline(pos)
+    u = np.abs(side * S_J - s)
     wj, tj, rj = PLATE_W - 0.11, PLATE_T - 0.11, PLATE_R - 0.08
     pin, bul = pinch_profile(s), bulge_profile(s)
     secs = np.empty((n, m, 2))
@@ -246,62 +264,50 @@ def build_strap(m=160, ds=0.18):
         t = CORD_R + (tj - CORD_R) * (1 - smoothstep(x * 1.3))
         r = CORD_R + (rj - CORD_R) * (1 - smoothstep(x * 1.1)) ** 1.2
         sec = rounded_rect(w, t, min(r, w, t), m)
-        g = 1 - PINCH * pin[i] + 0.018 * bul[i]
-        # squeezed against the neighbouring cord: flattened on the outer side
-        sec[:, 0] *= g
+        sec[:, 0] *= 1 - PINCH * pin[i] + 0.018 * bul[i]
         sec[:, 1] *= 1 - 0.4 * PINCH * pin[i] + 0.012 * bul[i]
         secs[i] = sec
     f, nf = 0.16, 5
     c0, s0 = end_fillet(C[0], T[0], N[0], secs[0], tj, wj, f, nf, +1)
-    c1, s1 = end_fillet(C[-1], T[-1], N[-1], secs[-1], tj, wj, f, nf, -1)
     k0 = int(np.ceil(f / ds)) + 1
-    body = slice(k0, n - k0)
-    cen = np.vstack([np.array(c0), C[body], np.array(c1)])
-    sec_all = np.concatenate([np.array(s0), secs[body], np.array(s1)])
-    Tn = np.vstack([np.repeat(T[:1], nf, 0), T[body], np.repeat(T[-1:], nf, 0)])
-    Nn = np.vstack([np.repeat(N[:1], nf, 0), N[body], np.repeat(N[-1:], nf, 0)])
-    u_st = np.concatenate([np.zeros(nf), u[body], np.zeros(nf)])
-    s_st = np.concatenate([np.full(nf, s[0]), s[body], np.full(nf, s[-1])])
-    V, F, UV = sweep(cen, Tn, Nn, sec_all)
-    extra = dict(u=np.repeat(u_st, m), s=np.repeat(s_st, m))
-    return V, F, UV, extra
-
-
-def build_bar(m=128, ds=0.18):
-    """Short free length of cord on the outside of the ring, through both sleeves."""
-    half = BAR_HALF - CORD_R
-    n = int(np.ceil(2 * half / ds)) + 1
-    s = np.linspace(half, -half, n)
-    pos = CURVE.pos(s)
-    _, n_in = CURVE.frame(s)
-    pin, bul = pinch_profile(s), bulge_profile(s)
-    off = -2 * CORD_R * (1 - PINCH * pin)             # outward by one (squeezed) diameter
-    P2 = pos + n_in * off[:, None]
-    C, T, N = frames_from_polyline(P2)
-    secs = np.empty((n, m, 2))
-    circ = rounded_rect(CORD_R, CORD_R, CORD_R, m)
-    for i in range(n):
-        sec = circ.copy()
-        sec[:, 0] *= 1 - PINCH * pin[i] + 0.018 * bul[i]
-        sec[:, 1] *= 1 - 0.4 * PINCH * pin[i] + 0.012 * bul[i]
-        secs[i] = sec
     nt = 16
-    def tip(Cc, Tt, sec, sign):
-        cen, ss = [], []
-        order = range(nt, 0, -1) if sign > 0 else range(1, nt + 1)
-        for j in order:
-            a = j / nt * np.pi / 2 * 0.985
-            # moulded ends are slightly flatter than a hemisphere
-            cen.append(Cc - sign * Tt * CORD_R * 0.82 * np.sin(a))
-            ss.append(sec * np.cos(a) ** 0.85)
-        return cen, ss
-    c0, s0 = tip(C[0], T[0], secs[0], +1)
-    c1, s1 = tip(C[-1], T[-1], secs[-1], -1)
-    cen = np.vstack([np.array(c0), C, np.array(c1)])
-    sec_all = np.concatenate([np.array(s0), secs, np.array(s1)])
-    Tn = np.vstack([np.repeat(T[:1], nt, 0), T, np.repeat(T[-1:], nt, 0)])
-    Nn = np.vstack([np.repeat(N[:1], nt, 0), N, np.repeat(N[-1:], nt, 0)])
+    c1, s1 = [], []
+    for j in range(1, nt + 1):                    # moulded tip, slightly flatter than a hemisphere
+        a = j / nt * np.pi / 2 * 0.985
+        c1.append(C[-1] + T[-1] * CORD_R * 0.82 * np.sin(a))
+        s1.append(secs[-1] * np.cos(a) ** 0.85)
+    cen = np.vstack([np.array(c0), C[k0:], np.array(c1)])
+    sec_all = np.concatenate([np.array(s0), secs[k0:], np.array(s1)])
+    Tn = np.vstack([np.repeat(T[:1], nf, 0), T[k0:], np.repeat(T[-1:], nt, 0)])
+    Nn = np.vstack([np.repeat(N[:1], nf, 0), N[k0:], np.repeat(N[-1:], nt, 0)])
+    u_st = np.concatenate([np.zeros(nf), u[k0:], np.full(nt, u[-1])])
+    s_st = np.concatenate([np.full(nf, s[0]), s[k0:], np.full(nt, s[-1])])
     V, F, UV = sweep(cen, Tn, Nn, sec_all)
+    return V, F, UV, dict(u=np.repeat(u_st, m), s=np.repeat(s_st, m))
+
+
+def build_saddle(m=176, ds=0.12):
+    """Low block, a little wider and thicker than the bar, that carries the
+    housing (the 'shoulders' visible beside the bezel in the reference)."""
+    P2 = top_polyline(ds)
+    seglen = np.linalg.norm(np.diff(P2, axis=0), axis=1)
+    cum = np.concatenate([[0], np.cumsum(seglen)])
+    mid = cum[-1] / 2
+    sel = np.where(np.abs(cum - mid) <= SADDLE_HALF)[0]
+    C, T, N = frames_from_polyline(P2)
+    C, T, N = C[sel], T[sel], N[sel]
+    w, t = PLATE_W + 0.42, PLATE_T + 0.12
+    base = rounded_rect(w, t, 1.25, m)
+    d = np.abs(cum[sel] - mid)
+    secs = np.empty((len(sel), m, 2))
+    for i in range(len(sel)):
+        # ends fair down into the bar over the last 2.2 mm
+        k = smoothstep((SADDLE_HALF - d[i]) / 2.2)
+        sc = base.copy()
+        sc[:, 0] *= (PLATE_T - 0.05 + (t - PLATE_T + 0.05) * k) / t
+        sc[:, 1] *= (PLATE_W - 0.05 + (w - PLATE_W + 0.05) * k) / w
+        secs[i] = sc
+    V, F, UV = sweep(C, T, N, secs)
     return V, F, UV, None
 
 
@@ -416,7 +422,7 @@ def build_bezel():
     y0, y1 = yw + 0.85, yr - 0.95
     for yy in np.linspace(y0, y1, 9):
         tt = (yy - y0) / (y1 - y0)
-        prof.append((ro + 0.045 * np.sin(np.pi * tt), yy))
+        prof.append((ro + 0.16 * np.sin(np.pi * tt) ** 0.8, yy))
     # stepped lip: shoulder fillet, small land, then the raised inner lip
     step = 0.42
     prof += arc(ro - 0.38, yr - 0.95, 0.38, 0, np.pi / 2, 10)[1:]          # top of outer wall -> shoulder
@@ -438,7 +444,7 @@ def build_bezel():
 def build_pearl():
     ys, yr = BEZEL_Y['seat'], BEZEL_Y['rim']
     yg = yr - 0.16                         # girdle sits just under the metal lip
-    h = 1.25                               # dome height above the girdle (proud cabochon)
+    h = 0.95                               # dome height above the girdle (low cabochon)
     R = (PEARL_R ** 2 + h ** 2) / (2 * h)
     prof = [(0.0, ys + 0.012), (PEARL_R - 0.06, ys + 0.012), (PEARL_R, ys + 0.07), (PEARL_R, yg - 0.30)]
     prof += arc(PEARL_R - 0.30, yg - 0.30, 0.30, 0, np.pi / 2 * 0.72, 8)[1:]
@@ -451,11 +457,11 @@ def build_pearl():
 
 
 def build_all():
-    return dict(Plate=build_plate(), Bezel=build_bezel(), Pearl=build_pearl(), Strap=build_strap(),
-                Bar=build_bar(), KeeperA=build_keeper(+1), KeeperB=build_keeper(-1))
+    return dict(Plate=build_plate(), Saddle=build_saddle(), Bezel=build_bezel(), Pearl=build_pearl(),
+                StrapR=build_tail(+1), StrapL=build_tail(-1), KeeperA=build_keeper(+1), KeeperB=build_keeper(-1))
 
 
-MODULE_PARTS = ('Plate', 'Bezel', 'Pearl')
+MODULE_PARTS = ('Plate', 'Saddle', 'Bezel', 'Pearl')
 
 
 def module_matrix(parts):
@@ -492,15 +498,16 @@ def assemble():
         V, F, UV, _ = parts[k]
         Vh = np.c_[V, np.ones(len(V))] @ M.T
         out[k] = (Vh[:, :3], F, UV)
-    for k in ('KeeperA', 'KeeperB', 'Bar'):
+    for k in ('KeeperA', 'KeeperB'):
         V, F, UV, _ = parts[k]
         V = V.copy(); V[:, 2] += hk
         out[k] = (V, F, UV)
-    V, F, UV, ex = parts['Strap']
-    Vmod = (np.c_[V, np.ones(len(V))] @ M.T)[:, :3]
-    Vflat = V.copy(); Vflat[:, 2] += flat_height(ex['s'], hk)
-    w = (1 - smoothstep(ex['u'] / SAG_LEN))[:, None]
-    out['Strap'] = (w * Vmod + (1 - w) * Vflat, F, UV)
+    for k in ('StrapR', 'StrapL'):
+        V, F, UV, ex = parts[k]
+        Vmod = (np.c_[V, np.ones(len(V))] @ M.T)[:, :3]
+        Vflat = V.copy(); Vflat[:, 2] += flat_height(ex['s'], hk)
+        w = (1 - smoothstep(ex['u'] / SAG_LEN))[:, None]
+        out[k] = (w * Vmod + (1 - w) * Vflat, F, UV)
     info = dict(module_matrix=M, keeper_height=hk, min_z={k: float(v[0][:, 2].min()) for k, v in out.items()})
     return out, info
 
