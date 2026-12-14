@@ -20,7 +20,7 @@ if a.noise: sc.cycles.adaptive_threshold = a.noise
 if a.threads:
     sc.render.threads_mode = 'FIXED'; sc.render.threads = a.threads
 if a.fmt == 'JPEG':
-    sc.render.image_settings.file_format = 'JPEG'; sc.render.image_settings.quality = 95
+    sc.render.image_settings.file_format = 'JPEG'; sc.render.image_settings.quality = 98
 if a.list:
     frames = [int(x) for x in a.list.split(',')]
 else:

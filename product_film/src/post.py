@@ -1,5 +1,6 @@
 """
 Photographic finishing pass (display-referred), applied to every rendered frame:
+  * print grade: fixed levels with a soft highlight shoulder (same for all frames)
   * faint highlight halation (lens/sensor glow)
   * lateral chromatic aberration (sub-pixel)
   * optical vignette
@@ -62,7 +63,7 @@ def vignette(w, h):
         return _cache[key]
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
     r = np.sqrt(((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (w / 2)) ** 2) / np.sqrt(1 + (h / w) ** 2)
-    v = 1.0 - 0.20 * r ** 2.4
+    v = 1.0 - 0.17 * r ** 2.4
     _cache[key] = v[..., None]
     return _cache[key]
 
@@ -82,6 +83,12 @@ def process(img, frame, text=True):
     """img: float32 HxWx3 RGB display-referred 0..1"""
     h, w, _ = img.shape
     s = h / 1080.0
+    # 0. grade (constant for the whole film): set black point, lift the stone to
+    #    a bright key, roll the speculars off instead of clipping them hard
+    y = (img - 0.010) * 1.24
+    sh = 0.80
+    img = np.where(y > sh, sh + (1 - sh) * (1 - np.exp(-(np.maximum(y, sh) - sh) / (1 - sh))), y)
+    img = np.clip(img, 0, 1).astype(np.float32)
     # 1. halation: only the brightest speculars bleed a little, warm tinted
     lum = img.max(axis=2)
     hi = np.clip((lum - 0.86) / 0.14, 0, 1)[..., None] * img
@@ -89,7 +96,7 @@ def process(img, frame, text=True):
     g2 = cv2.GaussianBlur(hi, (0, 0), 18 * s)
     img = img + (0.10 * g1 + 0.10 * g2) * np.array([1.0, 0.86, 0.74], np.float32)
     # 2. lateral chromatic aberration (about half a pixel at the corners)
-    k = 0.00045
+    k = 0.00030
     r = cv2.remap(img[..., 0], *ca_maps(w, h, 1 - k), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     b = cv2.remap(img[..., 2], *ca_maps(w, h, 1 + k), cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
     img = np.stack([r, img[..., 1], b], -1)
@@ -99,9 +106,12 @@ def process(img, frame, text=True):
     rng = np.random.default_rng(1000 + frame)
     gm = rng.standard_normal((h, w, 1)).astype(np.float32)
     gc = rng.standard_normal((h, w, 3)).astype(np.float32)
-    g = cv2.GaussianBlur(gm[..., 0], (0, 0), 0.55 * s)[..., None] * 1.6 + cv2.GaussianBlur(gc, (0, 0), 0.7 * s) * 0.55
+    # sensor-like noise: fine (about one photosite), stronger in the shadows than
+    # in the highlights, mostly luminance with a little chroma
+    g = cv2.GaussianBlur(gm[..., 0], (0, 0), max(0.38 * s, 0.3))[..., None] * 1.25 \
+        + cv2.GaussianBlur(gc, (0, 0), max(0.5 * s, 0.3)) * 0.42
     L = np.clip(img.mean(axis=2, keepdims=True), 0, 1)
-    amp = 0.0105 * (0.45 + 1.1 * np.sqrt(L) * (1 - L) * 2.0)
+    amp = 0.0068 * (0.35 + 0.65 * (1 - L) ** 1.2)
     img = img + g * amp
     # 5. end title
     if text and frame >= TITLE_IN:

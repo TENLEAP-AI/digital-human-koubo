@@ -1,10 +1,16 @@
 """
 Shot list and camera choreography (30 s @ 24 fps = 720 frames).
 
-Every camera move is defined the way a camera operator would set it up on a
-slider / jib: a look-at target on the product, an orbit azimuth and elevation,
-a distance, with gentle in-motion easing, a touch of fluid-head drift, optical
-focus pulls and lens breathing.
+Every move is set up the way it would be on a real macro stage: slider, jib or
+orbit arm with a fluid head.  Moves start already running at the cut or ramp
+up, and they settle before the outgoing cut; a little operator drift, a trace
+of mechanical vibration, optical focus pulls with a small overshoot, and lens
+breathing are part of the camera model.
+
+`W` is a dict of two world frames delivered by build_scene:
+    W['mod']   rigid sensor module in its (slightly tilted) resting pose
+    W['flat']  the keepers / lower cord lying flat on the stone
+Feature points are given in bracelet-local millimetres in one of those frames.
 """
 import math
 import numpy as np
@@ -24,14 +30,15 @@ SHOTS = [
     dict(name='S7_hero',         start=577, end=720),
 ]
 
-# bracelet-local feature points (mm)
+# local feature points (mm); frame 'mod' unless noted
+Y_FACE = 28.8          # outer face of the metal bar
+Y_RIM = 31.3           # bezel rim
+Y_PEARL = 32.2         # pearl apex
 PT = dict(
-    pearl=(0.0, 32.6, 0.0),
-    plate=(0.0, 30.7, 0.0),
+    pearl=(0.0, Y_PEARL, 0.0),
+    face=(0.0, Y_FACE, 0.0),
     centre=(0.0, 0.0, 0.0),
-    keeperA=(4.1, -29.4, 0.0),
-    keeperB=(-4.1, -29.4, 0.0),
-    junctionR=(20.83, 22.60, 0.0),
+    junctionR=(21.25, 22.9, 0.0),
 )
 
 
@@ -44,38 +51,56 @@ def sstep(t):
     return t * t * (3 - 2 * t)
 
 
-def ease_running(t, k=0.35):
-    """Mostly constant speed (the move is already running at the cut) with a
-    little speed variation."""
-    return lerp(t, sstep(t), k)
-
-
 def ease_out(t, p=2.0):
     t = min(max(t, 0.0), 1.0)
     return 1 - (1 - t) ** p
 
 
-def drift(seed, t, amp):
-    """Very small smooth wander (operator / fluid head), 3 components."""
+def move_settle(t, land=0.86, run_in=0.0):
+    """0..1 progress of a move that lands at `land` and then only creeps.
+    run_in > 0: the move is already running at the cut."""
+    t = min(max(t, 0.0), 1.0)
+    x = min(t / land, 1.0)
+    if run_in > 0:
+        x0 = run_in
+        e = (sstep(x0 + (1 - x0) * x) - sstep(x0)) / (1 - sstep(x0))
+    else:
+        e = sstep(x)
+    return 0.985 * e + 0.015 * t
+
+
+def wobble(seed, t, n=3, f_lo=0.07, f_hi=0.33):
+    """Smooth pseudo-random 3-vector in about [-1, 1]."""
     rng = np.random.default_rng(seed)
-    ph = rng.uniform(0, 2 * math.pi, (3, 3))
-    fr = rng.uniform(0.07, 0.33, (3, 3))
+    ph = rng.uniform(0, 2 * math.pi, (3, n))
+    fr = rng.uniform(f_lo, f_hi, (3, n))
     out = []
     for i in range(3):
-        v = sum(math.sin(2 * math.pi * fr[i, j] * t + ph[i, j]) / (j + 1) for j in range(3))
-        out.append(amp * v / 1.8)
+        v = sum(math.sin(2 * math.pi * fr[i, j] * t + ph[i, j]) / (j + 1) for j in range(n))
+        out.append(v / 1.8)
     return Vector(out)
 
 
+def drift(seed, t, amp):
+    """operator / fluid-head wander (metres)"""
+    return wobble(seed, t) * amp
+
+
+def vibration(seed, t, amp_rad):
+    """residual mechanical vibration of the rig: 2-7 Hz, a fraction of a pixel"""
+    w = wobble(seed + 100, t, n=4, f_lo=2.0, f_hi=7.0) * amp_rad
+    return Quaternion((1, 0, 0), w.x) @ Quaternion((0, 1, 0), w.y) @ Quaternion((0, 0, 1), w.z * 0.5)
+
+
 def frame_axes(W):
-    R = W.to_3x3()
+    R = W['flat'].to_3x3()
     em = R @ Vector((0, 1, 0)); em.z = 0; em.normalize()      # module direction (horizontal)
     et = R @ Vector((1, 0, 0)); et.z = 0; et.normalize()      # tangent
     return em, et, Vector((0, 0, 1))
 
 
-def wpt(W, p):
-    return W @ (Vector(p) * MM)
+def wpt(W, p, space='mod'):
+    return W[space] @ (Vector(p) * MM)
 
 
 def orbit(W, target, az_deg, el_deg, dist):
@@ -95,88 +120,109 @@ def look_quat(loc, target, roll=0.0):
 
 def camera_state(shot, f, W):
     n = shot['name']
-    t = (f - shot['start']) / (shot['end'] - shot['start'])      # may slightly exceed 0..1 (pre/post roll)
+    dur = shot['end'] - shot['start']
+    t = (f - shot['start']) / dur                    # may slightly exceed 0..1 (pre/post roll)
     tc = min(max(t, 0.0), 1.0)
     tsec = (f - shot['start']) / FPS
-    e = ease_running(tc) + (t - tc)                                # extrapolate linearly outside
     roll = 0.0
     breathe_ref = None
+    vib = 0.00005
 
     if n == 'S1_macro_open':
+        # slider low along the bar, already running, lands on the bezel shoulder
         lens, fstop = 100.0, 4.0
-        tgt = wpt(W, (lerp(-10.0, 1.5, e), 31.0, 0.5))
-        loc = orbit(W, tgt, lerp(-34.0, -15.0, e), lerp(9.5, 10.5, e), lerp(0.212, 0.186, e))
+        e = move_settle(tc, land=0.88, run_in=0.30) + (t - tc) * 0.3
+        tgt = wpt(W, (lerp(-15.0, -3.5, e), Y_FACE, 0.4))
+        loc = orbit(W, tgt, lerp(-40.0, -21.0, e), lerp(7.0, 8.5, e), lerp(0.205, 0.182, e))
         loc += drift(11, tsec, 0.00012)
-        # focus eases in from ~9 mm short of the subject
-        fo = lerp(-0.009, 0.0, sstep(tc / 0.42))
-        focus = (tgt - loc).length + fo - 0.0015
-        breathe_ref = 0.2
+        loc.z = max(loc.z, 0.020)
+        fo = lerp(-0.010, 0.0, sstep(tc / 0.40))                    # focus arrives on the metal
+        focus = (tgt - loc).length + fo
+        breathe_ref = 0.19
     elif n == 'S2_pearl':
-        lens, fstop = 100.0, 8.0
-        tgt = wpt(W, (lerp(1.2, -0.3, e), 32.4, lerp(-0.4, 0.2, e)))
-        loc = orbit(W, tgt, lerp(-18.0, -6.0, e), lerp(13.0, 17.0, e), lerp(0.122, 0.110, e))
-        loc += drift(12, tsec, 0.00008)
-        focus = (wpt(W, (0, 32.9, 0)) - loc).length
-        breathe_ref = 0.116
+        # opposite side of the axis, higher: slow push-in with a small arc
+        lens, fstop = 100.0, 5.6
+        e = move_settle(tc, land=0.90) + (t - tc) * 0.2
+        tgt = wpt(W, (lerp(-0.8, 0.2, e), Y_PEARL - 0.6, lerp(0.5, 0.1, e)))
+        loc = orbit(W, tgt, lerp(17.0, 26.0, e), lerp(25.0, 21.0, e), lerp(0.118, 0.106, e))
+        loc += drift(12, tsec, 0.00007)
+        focus = (wpt(W, (0, Y_PEARL - 0.25, 0)) - loc).length
+        breathe_ref = 0.112
+        vib = 0.00004
     elif n == 'S3_pull_back':
+        # jib pulls back and up; comes to rest well before the cut
         lens, fstop = 85.0, 4.0
-        tgt = wpt(W, (lerp(0.0, 3.0, e), lerp(30.0, 6.0, e), 0.0))
-        loc = orbit(W, tgt, lerp(7.0, -9.0, e), lerp(11.0, 24.0, e), lerp(0.25, 0.60, e))
-        loc += drift(13, tsec, 0.0002)
-        focus = (wpt(W, PT['pearl']) - loc).length
-        breathe_ref = 0.42
+        e = move_settle(tc, land=0.84) + (t - tc) * 0.1
+        tgt = wpt(W, (lerp(0.0, 2.0, e), lerp(Y_FACE, 5.0, e), 0.0), 'flat')
+        tgt.z = lerp(0.006, 0.002, e)
+        loc = orbit(W, tgt, lerp(5.0, -8.0, e), lerp(12.0, 24.0, e), lerp(0.24, 0.46, e))
+        loc += drift(13, tsec, 0.00022)
+        focus = (wpt(W, (0, Y_RIM, 0)) - loc).length
+        breathe_ref = 0.40
     elif n == 'S4_keepers':
+        # locked-off macro with a slow creep; the event is the focus pull
         lens, fstop = 100.0, 3.5
+        e = move_settle(tc, land=0.92) + (t - tc) * 0.2
         em, et, up = frame_axes(W)
-        mid = wpt(W, (0.0, -30.5, 0.0))
-        phi = math.radians(lerp(50.0, 58.0, e))        # angle off the cord axis, seen from outside the ring
-        el = math.radians(lerp(29.0, 32.0, e))
+        mid = wpt(W, (0.0, -29.4, 0.0), 'flat')
+        phi = math.radians(lerp(49.0, 55.0, e))        # off the cord axis, seen from outside the ring
+        el = math.radians(lerp(27.0, 30.0, e))
         d = (et * math.cos(phi) - em * math.sin(phi)) * math.cos(el) + up * math.sin(el)
-        tgt = mid + et * lerp(-0.001, 0.0015, e)
-        loc = tgt + d * lerp(0.106, 0.100, e)
-        loc += drift(14, tsec, 0.00008)
-        fa = (wpt(W, (4.1, -32.2, 2.2)) - loc).length      # front keeper, top/outer edge
-        fb = (wpt(W, (-4.1, -32.2, 2.2)) - loc).length     # rear keeper, top/outer edge
-        k = sstep((tc - 0.33) / 0.36)                      # hold rear, pull, hold front
+        tgt = mid + et * lerp(-0.0008, 0.0012, e)
+        loc = tgt + d * lerp(0.112, 0.106, e)
+        loc += drift(14, tsec, 0.00007)
+        fa = (wpt(W, (4.6, -32.6, 2.4), 'flat') - loc).length       # front keeper, outer/top edge
+        fb = (wpt(W, (-4.6, -32.6, 2.4), 'flat') - loc).length      # rear keeper
+        x = (tc - 0.34) / 0.30                                      # hold rear, pull, hold front
+        k = sstep(x)
+        # the puller overshoots by a hair and comes back
+        k += 0.035 * math.exp(-((x - 1.12) / 0.13) ** 2) if x > 0.6 else 0.0
         focus = lerp(fb, fa, k)
         breathe_ref = (fa + fb) / 2
+        vib = 0.00004
     elif n == 'S5_junction':
+        # true lateral slider: fixed heading, the junction travels through frame
         lens, fstop = 100.0, 5.6
-        tgt = wpt(W, (lerp(13.0, 27.0, e), lerp(27.5, 15.5, e), 0.0))
-        loc = orbit(W, tgt, lerp(20.0, 52.0, e), lerp(11.0, 10.0, e), lerp(0.135, 0.128, e))
-        loc += drift(15, tsec, 0.00008)
-        focus = (tgt - loc).length - 0.002
-        breathe_ref = 0.13
+        e = move_settle(tc, land=0.94, run_in=0.22) + (t - tc) * 0.3
+        em, et, up = frame_axes(W)
+        p0 = wpt(W, (13.5, 27.6, 0.0)); p1 = wpt(W, (26.5, 19.2, 0.0))
+        tgt = p0.lerp(p1, e)
+        az, el = math.radians(37.0), math.radians(9.5)
+        d = (em * math.cos(az) + et * math.sin(az)) * math.cos(el) + up * math.sin(el)
+        loc = tgt + d * 0.128
+        loc += drift(15, tsec, 0.00007)
+        tgt = tgt + drift(25, tsec, 0.00006)
+        focus = (tgt - loc).length - 0.0015
+        breathe_ref = 0.128
     elif n == 'S6_top_down':
         lens, fstop = 50.0, 8.0
-        c = wpt(W, (2.0, 2.0, 0.0))
-        h = lerp(0.300, 0.268, e)
-        loc = Vector((c.x + lerp(0.012, 0.004, e), c.y + lerp(-0.006, 0.0, e), h))
+        e = move_settle(tc, land=0.90, run_in=0.15) + (t - tc) * 0.2
+        c = wpt(W, (1.5, 1.0, 0.0), 'flat')
+        h = lerp(0.300, 0.272, e)
+        loc = Vector((c.x + lerp(0.010, 0.003, e), c.y + lerp(-0.005, 0.0, e), h))
         loc += drift(16, tsec, 0.0002)
-        roll = math.radians(lerp(-3.0, 3.5, e))
-        q = Quaternion((0, 0, 1), roll)
+        roll = math.radians(lerp(-2.2, 1.6, e))
+        q = Quaternion((0, 0, 1), roll) @ vibration(16, tsec, 0.00004)
         focus = h - 0.004
         return dict(loc=loc, quat=q, lens=lens, focus=focus, fstop=fstop)
     elif n == 'S7_hero':
         lens, fstop = 85.0, 6.3
-        e = ease_out(tc, 2.2) + (t - tc) * 0.0
+        e = 0.97 * ease_out(tc / 0.80, 2.4) + 0.03 * tc
         em, et, up = frame_axes(W)
-        centre = wpt(W, (0.0, 4.0, 0.0))
-        az = lerp(-22.0, -15.0, e)
-        el_ = lerp(21.0, 23.0, e)
-        dist = lerp(0.50, 0.445, e)
-        loc = orbit(W, centre, az, el_, dist)
-        # aim to the right of the product so it sits on the left third
+        centre = wpt(W, (0.0, 4.0, 0.0), 'flat')
+        centre.z = 0.0
+        loc = orbit(W, centre, lerp(-23.0, -16.0, e), lerp(20.5, 22.5, e), lerp(0.505, 0.452, e))
         view = (centre - loc).normalized()
         right = view.cross(up).normalized()
-        tgt = centre + right * lerp(0.050, 0.046, e) + up * 0.004
+        tgt = centre + right * lerp(0.052, 0.047, e) + up * 0.004     # product on the left third
         loc += drift(17, tsec, 0.00015)
-        focus = (wpt(W, (0, 31.0, 0)) - loc).length + 0.003
+        focus = (wpt(W, (0, Y_FACE, 0)) - loc).length + 0.002
         breathe_ref = 0.5
+        vib = 0.00003
     else:
         raise KeyError(n)
 
-    q = look_quat(loc, tgt, roll)
+    q = look_quat(loc, tgt, roll) @ vibration(sum(map(ord, n)), tsec, vib)
     if breathe_ref:
         lens = lens * (1 + 0.25 * (breathe_ref / focus - 1))
     return dict(loc=loc, quat=q, lens=lens, focus=focus, fstop=fstop)

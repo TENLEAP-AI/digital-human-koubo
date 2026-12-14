@@ -91,17 +91,23 @@ def generate(out):
     pn2 = fnoise(7, 1.6, 0.75, octaves=2, gain=0.6)                 # small pits
     pin = fnoise(8, 0.42, 0.36, octaves=1)                          # pin holes
     dmod = sstep(dens + 0.25 * cloud, 0.05, 0.9) ** 1.5                     # 0..1 where pores concentrate
-    thr1 = 2.45 - 0.95 * dmod
-    thr2 = 2.85 - 1.05 * dmod
-    thr3 = 3.35 - 0.75 * dmod
+    thr1 = 2.30 - 0.95 * dmod
+    thr2 = 2.55 - 1.05 * dmod
+    thr3 = 2.95 - 0.75 * dmod
     c1 = np.clip((pn - thr1) / 0.35, 0, 1)
     c2 = np.clip((pn2 - thr2) / 0.3, 0, 1)
     c3 = np.clip((pin - thr3) / 0.25, 0, 1)
     del pn, pn2, pin, thr1, thr2, thr3, dmod, dens, warp, v
     # some cavities were filled with cement at the factory (flat, slightly different colour)
     fillsel = fnoise(9, 26, 14, octaves=2)
-    filled = sstep(fillsel, -0.1, 0.25)                              # ~55 % of area is "filled" zone
-    pit = np.maximum(np.maximum(c1 ** 0.55, 0.7 * c2 ** 0.6), 0.35 * c3 ** 0.7)
+    filled = sstep(fillsel, 0.25, 0.6)                               # ~35 % of area is "filled" zone
+    # a few large irregular cavities (vugs) along the bedding
+    big = fnoise(14, 22.0, 4.0, octaves=3, gain=0.65)
+    c0 = np.clip((big - 2.75) / 0.9, 0, 1)
+    c1 = np.maximum(c1, c0)
+    del big, c0
+    # bowl-shaped floors with steeper rims: walls that catch or lose the light
+    pit = np.maximum(np.maximum(c1 ** 0.80, 0.6 * c2 ** 0.85), 0.28 * c3 ** 0.9)
     fill_mask = np.maximum(c1, c2) > 0
     fill_mask = fill_mask & (filled > 0.5)
     depth = (pit * (1 - 0.93 * (filled > 0.5) * (np.maximum(c1, c2) > 0))).astype(np.float32)
@@ -116,10 +122,10 @@ def generate(out):
     del h01, height, relief
 
     # ---- albedo ----------------------------------------------------------
-    ivory = np.array([0.80, 0.735, 0.635], np.float32)               # linear-ish reflectance
-    cream = np.array([0.73, 0.650, 0.535], np.float32)
-    tan = np.array([0.60, 0.500, 0.385], np.float32)
-    white = np.array([0.86, 0.820, 0.750], np.float32)
+    ivory = np.array([0.70, 0.640, 0.550], np.float32)               # linear-ish reflectance
+    cream = np.array([0.63, 0.560, 0.460], np.float32)
+    tan = np.array([0.50, 0.415, 0.320], np.float32)
+    white = np.array([0.78, 0.740, 0.675], np.float32)
     t1 = sstep(bands, -0.7, 0.8)[..., None]
     col = ivory * (1 - t1) + cream * t1
     t2 = (sstep(bands2, 0.30, 0.95) * 0.85)[..., None]
@@ -133,11 +139,11 @@ def generate(out):
     col = col * (1 - 0.25 * fleck) + white * 0.25 * fleck
     # cement fill: flatter, slightly greyer/lighter with fine speckle
     fm = fill_mask[..., None].astype(np.float32)
-    fillcol = np.array([0.70, 0.645, 0.56], np.float32) * (1 + 0.05 * micro)[..., None]
+    fillcol = np.array([0.61, 0.56, 0.485], np.float32) * (1 + 0.05 * micro)[..., None]
     col = col * (1 - fm) + fillcol * fm
     # open pits: darker, warmer (dust in the cavity) – geometric shading adds on top
     dk = np.clip(depth * 1.4, 0, 1)[..., None]
-    col = col * (1 - 0.45 * dk) * (1 - dk * np.array([0.0, 0.04, 0.10], np.float32))
+    col = col * (1 - 0.16 * dk) * (1 - dk * np.array([0.0, 0.03, 0.07], np.float32))
     col = np.clip(col, 0, 1)
     np.power(col, 1 / 2.4, out=col)   # gamma approx of sRGB, in place
     col *= 1.055; col -= 0.055; np.clip(col, 0, 1, out=col)
@@ -145,8 +151,8 @@ def generate(out):
     del col, dk, fm, fillcol
 
     # ---- roughness -------------------------------------------------------
-    rough = 0.50 + 0.05 * cloud + 0.05 * grain + 0.25 * np.clip(depth * 2, 0, 1) - 0.07 * fill_mask
-    rough -= 0.05 * fleck[..., 0]
+    rough = 0.40 + 0.05 * cloud + 0.06 * grain + 0.03 * micro + 0.35 * np.clip(depth * 2, 0, 1) - 0.05 * fill_mask
+    rough -= 0.12 * fleck[..., 0]
     rough = np.clip(rough, 0.2, 0.95)
 
     Image.fromarray(srgb8).save(f'{out}/trav_albedo.png')
