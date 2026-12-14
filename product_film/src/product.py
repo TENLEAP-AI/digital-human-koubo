@@ -1,38 +1,47 @@
 """
 Procedural geometry of the wellness bracelet, reconstructed from the 6-view
-reference sheet.  All dimensions in millimetres; converted to metres when the
-Blender meshes are created.
+reference sheet (dimensions were measured in pixels on the sheet and scaled so
+that the ring is 68 mm wide).  All dimensions in millimetres.
 
 Local frame of the bracelet:
-    ring lies in the XY plane, sensor module at +Y, sliding keepers at -Y,
-    Z is the ring axis (= width direction of the metal plate).
+    ring lies in the XY plane, sensor module at +Y, keepers at -Y,
+    Z is the ring axis (= width direction of the metal bar).
 
 Parts
-    Plate      curved rose-gold band carrying the module
-    Bezel      turned rose-gold cup (lathe) holding the mother-of-pearl
+    Plate      thick, pillow-edged rose-gold bar that follows the ring
+    Bezel      turned rose-gold housing (lathe) sunk through the bar, stepped lip
     Pearl      low-dome mother-of-pearl cabochon
-    StrapL/R   two over-moulded silicone straps: flat at the plate, necking
-               down into a 3.2 mm round cord, overlapping at the bottom
-    KeeperA/B  two stadium-section metal sleeves that hold the overlapping cords
+    Strap      ONE over-moulded silicone band: flat at the bar ends, necking
+               into a 4.2 mm round cord that runs all the way round
+    Bar        short separate length of the same cord lying against the outside
+               of the ring at the bottom, both ends free
+    KeeperA/B  two closed stadium-section sleeves that hold ring cord + bar
+
+`assemble()` returns the parts in their RESTING pose on a horizontal table
+(z = 0): the rigid module rests on its bezel wall, the keepers lie flat, and the
+flexible silicone sags from the module down onto the table.
 """
 import numpy as np
 
 MM = 0.001
 
-# ----------------------------------------------------------------- dimensions
-A_RING, B_RING = 32.4, 29.5          # centre-line ellipse semi axes
-TH_PLATE = (50.0, 130.0)             # plate angular span (deg)
-PLATE_W, PLATE_T, PLATE_R = 5.0, 1.2, 0.55   # half width (Z), half thickness, edge radius
-PLATE_CROWN = 0.10                   # slight crown of the outer face
-CORD_R = 1.6
-TAPER_LEN = 14.0
-KEEPER_S = 4.1                       # keeper centre arclength from bottom
-KEEPER_LEN = 4.2
-KEEPER_WALL = 0.75
-TIP_S = 10.9                         # cord tip arclength from bottom
-PINCH = 0.03
-BEZEL_RO, BEZEL_RI = 7.2, 6.34
-PEARL_R = 6.30
+# ------------------------------------------------- dimensions (mm, measured)
+A_RING, B_RING, N_SUPER = 31.9, 26.6, 2.7      # centre-line superellipse
+CORD_R = 2.1
+PLATE_X = 21.25                                # half chord of the metal bar
+PLATE_W, PLATE_T, PLATE_R = 3.85, 2.05, 1.15   # half width (Z), half thickness, edge radius
+PLATE_CROWN = 0.14
+TAPER_LEN = 13.0
+KEEPER_S = 4.6                                 # keeper centre arclength from the bottom
+KEEPER_LEN = 4.8
+KEEPER_WALL = 1.0
+BAR_HALF = 9.9                                 # half length of the short bar (to the tip)
+PINCH = 0.045
+BEZEL_RO, BEZEL_RI = 6.65, 5.70
+PEARL_R = 5.66
+RIM_ABOVE = 2.5                                # rim height above the bar's outer face
+MODULE_TILT = np.radians(3.2)                  # resting tilt of the rigid module
+SAG_LEN = 30.0
 
 
 def smoothstep(x):
@@ -42,119 +51,107 @@ def smoothstep(x):
 
 # ----------------------------------------------------------------- base curve
 class BaseCurve:
-    """Arc-length parametrised ellipse.  s = 0 at the bottom (-Y), s > 0 runs
-    counter-clockwise (towards +X)."""
+    """Arc-length parametrised superellipse.  s = 0 at the bottom (-Y), s > 0
+    runs counter-clockwise (towards +X).  s in (-total/2, total/2]."""
 
-    def __init__(self, n=40000):
+    def __init__(self, n=200001):
         th = np.linspace(-np.pi / 2 - np.pi, -np.pi / 2 + np.pi, n)
-        pts = np.stack([A_RING * np.cos(th), B_RING * np.sin(th)], 1)
+        c, s_ = np.cos(th), np.sin(th)
+        e = 2.0 / N_SUPER
+        pts = np.stack([A_RING * np.sign(c) * np.abs(c) ** e, B_RING * np.sign(s_) * np.abs(s_) ** e], 1)
         d = np.linalg.norm(np.diff(pts, axis=0), axis=1)
         s = np.concatenate([[0], np.cumsum(d)])
         self.total = s[-1]
         self.s = s - self.total / 2
         self.pts = pts
-        self.th = th
 
     def pos(self, s):
+        s = np.asarray(s, float)
         return np.stack([np.interp(s, self.s, self.pts[:, 0]),
                          np.interp(s, self.s, self.pts[:, 1])], -1)
 
-    def s_of_theta(self, deg):
-        th = np.radians(deg)
-        # map to (-3pi/2, pi/2]
-        while th > np.pi / 2:
-            th -= 2 * np.pi
-        return float(np.interp(th, self.th, self.s))
-
-    def frame(self, s):
-        e = 1e-3
-        t = self.pos(np.asarray(s) + e) - self.pos(np.asarray(s) - e)
+    def frame(self, s, e=0.15):
+        s = np.asarray(s, float)
+        t = self.pos(s + e) - self.pos(s - e)
         t /= np.linalg.norm(t, axis=-1, keepdims=True)
-        n = np.stack([-t[..., 1], t[..., 0]], -1)       # inward normal (CCW)
+        n = np.stack([-t[..., 1], t[..., 0]], -1)       # inward normal (CCW travel)
         return t, n
+
+    def s_at_x_top(self, x):
+        """arclength of the point on the upper half with the given x (>0 -> s>0)."""
+        m = self.pts[:, 1] > 0
+        xs, ss = self.pts[m, 0], self.s[m]
+        # on the upper half x decreases monotonically with theta; s is discontinuous
+        # at the top (wraps), so handle the two sides separately
+        if x >= 0:
+            mm = ss > 0
+            return float(np.interp(x, xs[mm][::-1], ss[mm][::-1]))
+        mm = ss < 0
+        return float(np.interp(x, xs[mm][::-1], ss[mm][::-1]))
 
 
 CURVE = BaseCurve()
+S_J = CURVE.s_at_x_top(PLATE_X)                 # junction arclength (right side, >0)
+
+
+def top_polyline(ds=0.12):
+    """Centre-line over the top from the right bar end to the left bar end,
+    uniformly sampled; returns (K,2)."""
+    half = CURVE.total / 2
+    n = int(np.ceil(2 * (half - S_J) / ds)) + 1
+    d = np.linspace(0, 2 * (half - S_J), n)
+    s = S_J + d
+    s = np.where(s > half, s - CURVE.total, s)
+    return CURVE.pos(s)
 
 
 # ------------------------------------------------------------ section helpers
 def rounded_rect(w, t, r, m):
     """m points, arclength-uniform, on a rounded rectangle with half-width w
-    (returned as 2nd coord, 'z'), half-thickness t (1st coord, 'n') and corner
-    radius r.  Start on the +z axis mid-side, counter-clockwise."""
+    (2nd coord, 'z'), half-thickness t (1st coord, 'n') and corner radius r.
+    Starts mid-side on +z, runs towards +n."""
     r = min(r, w, t)
-    sw, st = w - r, t - r                 # half straight lengths
+    sw, st = w - r, t - r
     q = np.pi * r / 2
-    # segments (z, n): start (w,0) -> up side -> corner -> top ...
     seg = [st, q, 2 * sw, q, 2 * st, q, 2 * sw, q, st]
     cum = np.concatenate([[0], np.cumsum(seg)])
-    per = cum[-1]
-    u = (np.arange(m) / m) * per
-    z = np.empty(m)
-    n = np.empty(m)
+    u = (np.arange(m) / m) * cum[-1]
+    z = np.empty(m); n = np.empty(m)
     for i, uu in enumerate(u):
         k = min(np.searchsorted(cum, uu, side='right') - 1, 8)
         d = uu - cum[k]
+        a = d / r if r > 0 else 0.0
         if k == 0:
             z[i], n[i] = w, d
         elif k == 1:
-            a = d / r if r > 0 else 0
             z[i], n[i] = sw + r * np.cos(a), st + r * np.sin(a)
         elif k == 2:
             z[i], n[i] = sw - d, t
         elif k == 3:
-            a = np.pi / 2 + (d / r if r > 0 else 0)
-            z[i], n[i] = -sw + r * np.cos(a), st + r * np.sin(a)
+            z[i], n[i] = -sw + r * np.cos(np.pi / 2 + a), st + r * np.sin(np.pi / 2 + a)
         elif k == 4:
             z[i], n[i] = -w, st - d
         elif k == 5:
-            a = np.pi + (d / r if r > 0 else 0)
-            z[i], n[i] = -sw + r * np.cos(a), -st + r * np.sin(a)
+            z[i], n[i] = -sw + r * np.cos(np.pi + a), -st + r * np.sin(np.pi + a)
         elif k == 6:
             z[i], n[i] = -sw + d, -t
         elif k == 7:
-            a = 1.5 * np.pi + (d / r if r > 0 else 0)
-            z[i], n[i] = sw + r * np.cos(a), -st + r * np.sin(a)
+            z[i], n[i] = sw + r * np.cos(1.5 * np.pi + a), -st + r * np.sin(1.5 * np.pi + a)
         else:
             z[i], n[i] = w, -st + d
     return np.stack([n, z], 1)
 
 
-def plate_section(m_corner=14, m_face=10, m_side=3):
-    """Explicit rounded-rect section for the metal plate with dense corners and
-    a slightly crowned outer (n<0) face.  Returns (M,2) of (n, z)."""
-    w, t, r = PLATE_W, PLATE_T, PLATE_R
-    sw, st = w - r, t - r
-    pts = []
-
-    def arc(cz, cn, a0, a1):
-        for a in np.linspace(a0, a1, m_corner, endpoint=False):
-            pts.append((cn + r * np.sin(a), cz + r * np.cos(a)))
-
-    def line(z0, n0, z1, n1, k):
-        for f in np.linspace(0, 1, k, endpoint=False):
-            pts.append((n0 + (n1 - n0) * f, z0 + (z1 - z0) * f))
-
-    line(w, -st, w, st, m_side)
-    arc(sw, st, 0, np.pi / 2)
-    line(sw, t, -sw, t, m_face)
-    arc(-sw, st, np.pi / 2, np.pi)
-    line(-w, st, -w, -st, m_side)
-    arc(-sw, -st, np.pi, 1.5 * np.pi)
-    line(-sw, -t, sw, -t, m_face)
-    arc(sw, -st, 1.5 * np.pi, 2 * np.pi)
-    p = np.array(pts)
-    # crown on the outer face (n negative = outward)
-    outer = p[:, 0] < 0
-    crown = PLATE_CROWN * (1 - (p[:, 1] / w) ** 2)
-    p[outer, 0] -= crown[outer] * np.clip(-p[outer, 0] / t, 0, 1)
+def plate_section(m=176):
+    """Pillow-edged bar section with a crowned outer (n<0) and inner face."""
+    p = rounded_rect(PLATE_W, PLATE_T, PLATE_R, m)
+    crown = PLATE_CROWN * (1 - (p[:, 1] / PLATE_W) ** 2)
+    p[:, 0] += np.sign(p[:, 0]) * crown * np.clip(np.abs(p[:, 0]) / PLATE_T, 0, 1)
     return p
 
 
 # -------------------------------------------------------------------- sweeps
-def sweep(centres, T, N, sections, cap_start=True, cap_end=True, closed_u=False):
-    """centres (K,3), T/N (K,3) frames, sections (K,M,2) of (n,z) offsets.
-    Returns verts, faces, uvs(per-vertex)."""
+def sweep(centres, T, N, sections, cap_start=True, cap_end=True):
     K, M, _ = sections.shape
     Z = np.cross(T, N)
     V = (centres[:, None, :] + sections[:, :, 0:1] * N[:, None, :]
@@ -162,11 +159,6 @@ def sweep(centres, T, N, sections, cap_start=True, cap_end=True, closed_u=False)
     faces = []
     for i in range(K - 1):
         b0, b1 = i * M, (i + 1) * M
-        for k in range(M):
-            k2 = (k + 1) % M
-            faces.append((b0 + k, b0 + k2, b1 + k2, b1 + k))
-    if closed_u:
-        b0, b1 = (K - 1) * M, 0
         for k in range(M):
             k2 = (k + 1) % M
             faces.append((b0 + k, b0 + k2, b1 + k2, b1 + k))
@@ -180,7 +172,6 @@ def sweep(centres, T, N, sections, cap_start=True, cap_end=True, closed_u=False)
 
 
 def frames_from_polyline(P2):
-    """P2 (K,2) planar points -> 3D centres, tangents, in-plane left normals."""
     t = np.gradient(P2, axis=0)
     t /= np.linalg.norm(t, axis=1, keepdims=True)
     n = np.stack([-t[:, 1], t[:, 0]], 1)
@@ -188,138 +179,150 @@ def frames_from_polyline(P2):
     return np.hstack([P2, z]), np.hstack([t, z]), np.hstack([n, z])
 
 
+def end_fillet(C0, T0, N0, section, half_n, half_z, f, nf, sign):
+    """Stations that round the end of a swept bar over a quarter circle of
+    radius f.  sign=+1: stations run from the cap inwards (start of sweep)."""
+    cen, secs = [], []
+    order = range(nf, 0, -1) if sign > 0 else range(1, nf + 1)
+    for j in order:
+        a = j / nf * np.pi / 2
+        cen.append(C0 + sign * T0 * (f - f * np.sin(a)))
+        d = f * (1 - np.cos(a))
+        sc = section.copy()
+        sc[:, 0] *= (half_n - d) / half_n
+        sc[:, 1] *= (half_z - d) / half_z
+        secs.append(sc)
+    return cen, secs
+
+
 # --------------------------------------------------------------------- parts
 def build_plate():
-    s0 = CURVE.s_of_theta(TH_PLATE[0])
-    s1 = CURVE.total / 2 + (CURVE.total / 2 + CURVE.s_of_theta(TH_PLATE[1]))
-    # s runs from right end (s0) up over the top to the left end.  The curve
-    # object wraps at the top, so build positions from theta directly.
-    th = np.radians(np.linspace(TH_PLATE[0], TH_PLATE[1], 361))
-    P2 = np.stack([A_RING * np.cos(th), B_RING * np.sin(th)], 1)
+    P2 = top_polyline()
     C, T, N = frames_from_polyline(P2)
     base = plate_section()
-    K = len(C)
-    # end fillets: shrink the section along a quarter circle of radius f
-    f = 0.22
-    nf = 7
-
-    def inset(sec, d):
-        out = sec.copy()
-        out[:, 0] *= (PLATE_T - d) / PLATE_T
-        out[:, 1] *= (PLATE_W - d) / PLATE_W
-        return out
-
-    # rebuild cleanly: plate body is shortened by f at both ends, fillet occupies it
-    secs = []
-    cen = []
-    tan = []
-    nor = []
-    for j in range(nf, 0, -1):          # start cap fillet
-        a = j / nf * np.pi / 2
-        cen.append(C[0] + T[0] * (f - f * np.sin(a)))
-        secs.append(inset(base, f * (1 - np.cos(a))))
-        tan.append(T[0]); nor.append(N[0])
-    # body between s=f and s=len-f
+    f, nf = 0.30, 8
     seglen = np.linalg.norm(np.diff(P2, axis=0), axis=1)
     cum = np.concatenate([[0], np.cumsum(seglen)])
     L = cum[-1]
-    keep = (cum >= f) & (cum <= L - f)
-    for i in np.where(keep)[0]:
-        cen.append(C[i]); secs.append(base); tan.append(T[i]); nor.append(N[i])
-    for j in range(1, nf + 1):          # end cap fillet
-        a = j / nf * np.pi / 2
-        cen.append(C[-1] - T[-1] * (f - f * np.sin(a)))
-        secs.append(inset(base, f * (1 - np.cos(a))))
-        tan.append(T[-1]); nor.append(N[-1])
-    return sweep(np.array(cen), np.array(tan), np.array(nor), np.array(secs))
+    keep = np.where((cum >= f) & (cum <= L - f))[0]
+    c0, s0 = end_fillet(C[0], T[0], N[0], base, PLATE_T, PLATE_W, f, nf, +1)
+    c1, s1 = end_fillet(C[-1], T[-1], N[-1], base, PLATE_T, PLATE_W, f, nf, -1)
+    cen = np.vstack([np.array(c0), C[keep], np.array(c1)])
+    secs = np.concatenate([np.array(s0), np.repeat(base[None], len(keep), 0), np.array(s1)])
+    Tn = np.vstack([np.repeat(T[:1], nf, 0), T[keep], np.repeat(T[-1:], nf, 0)])
+    Nn = np.vstack([np.repeat(N[:1], nf, 0), N[keep], np.repeat(N[-1:], nf, 0)])
+    V, F, UV = sweep(cen, Tn, Nn, secs)
+    return V, F, UV, None
 
 
-def strap_centreline(side, ds=0.2):
-    """side=+1: strap attached at the right plate end (theta=50), runs down the
-    right side, through the keepers, tip on the left.  It rides on the OUTER
-    track in the overlap.  side=-1 is the 180-degree-rotated partner (mirror in
-    X, inner track)."""
-    s_j = CURVE.s_of_theta(TH_PLATE[0])            # junction arclength (>0)
-    s = np.arange(s_j, -TIP_S + CORD_R - 1e-6, -ds)  # junction -> tip (minus cap)
+def pinch_profile(s):
+    return np.exp(-((s - KEEPER_S) / 2.6) ** 4) + np.exp(-((s + KEEPER_S) / 2.6) ** 4)
+
+
+def bulge_profile(s):
+    """rubber squeezed out next to the sleeves"""
+    out = 0
+    for c in (KEEPER_S, -KEEPER_S):
+        for e in (-1, 1):
+            out = out + np.exp(-((s - (c + e * (KEEPER_LEN / 2 + 0.9))) / 0.9) ** 2)
+    return out
+
+
+def build_strap(m=160, ds=0.18):
+    """The moulded band: from the right bar end, down and round the bottom,
+    up to the left bar end.  Returns extra per-vertex arrays (u_min, s)."""
+    n = int(np.ceil(2 * S_J / ds)) + 1
+    s = np.linspace(S_J, -S_J, n)
+    P2 = CURVE.pos(s)
+    C, T, N = frames_from_polyline(P2)
+    u = np.minimum(S_J - s, s + S_J)                 # distance from the nearer junction
+    wj, tj, rj = PLATE_W - 0.11, PLATE_T - 0.11, PLATE_R - 0.08
+    pin, bul = pinch_profile(s), bulge_profile(s)
+    secs = np.empty((n, m, 2))
+    for i in range(n):
+        x = u[i] / TAPER_LEN
+        k = (1 - smoothstep(x)) ** 1.35
+        w = CORD_R + (wj - CORD_R) * k
+        t = CORD_R + (tj - CORD_R) * (1 - smoothstep(x * 1.3))
+        r = CORD_R + (rj - CORD_R) * (1 - smoothstep(x * 1.1)) ** 1.2
+        sec = rounded_rect(w, t, min(r, w, t), m)
+        g = 1 - PINCH * pin[i] + 0.018 * bul[i]
+        # squeezed against the neighbouring cord: flattened on the outer side
+        sec[:, 0] *= g
+        sec[:, 1] *= 1 - 0.4 * PINCH * pin[i] + 0.012 * bul[i]
+        secs[i] = sec
+    f, nf = 0.16, 5
+    c0, s0 = end_fillet(C[0], T[0], N[0], secs[0], tj, wj, f, nf, +1)
+    c1, s1 = end_fillet(C[-1], T[-1], N[-1], secs[-1], tj, wj, f, nf, -1)
+    k0 = int(np.ceil(f / ds)) + 1
+    body = slice(k0, n - k0)
+    cen = np.vstack([np.array(c0), C[body], np.array(c1)])
+    sec_all = np.concatenate([np.array(s0), secs[body], np.array(s1)])
+    Tn = np.vstack([np.repeat(T[:1], nf, 0), T[body], np.repeat(T[-1:], nf, 0)])
+    Nn = np.vstack([np.repeat(N[:1], nf, 0), N[body], np.repeat(N[-1:], nf, 0)])
+    u_st = np.concatenate([np.zeros(nf), u[body], np.zeros(nf)])
+    s_st = np.concatenate([np.full(nf, s[0]), s[body], np.full(nf, s[-1])])
+    V, F, UV = sweep(cen, Tn, Nn, sec_all)
+    extra = dict(u=np.repeat(u_st, m), s=np.repeat(s_st, m))
+    return V, F, UV, extra
+
+
+def build_bar(m=128, ds=0.18):
+    """Short free length of cord on the outside of the ring, through both sleeves."""
+    half = BAR_HALF - CORD_R
+    n = int(np.ceil(2 * half / ds)) + 1
+    s = np.linspace(half, -half, n)
     pos = CURVE.pos(s)
     _, n_in = CURVE.frame(s)
-    # radial offset: outer track (negative = outward) for side=+1
-    blend = smoothstep((s - 7.0) / 20.0)            # 1 far away, 0 in overlap
-    pinch = np.exp(-((s - KEEPER_S) / 2.3) ** 4) + np.exp(-((s + KEEPER_S) / 2.3) ** 4)
-    off = -(CORD_R * (1 - PINCH * pinch)) * (1 - blend)
-    if side < 0:
-        off = -off                                  # inner track
+    pin, bul = pinch_profile(s), bulge_profile(s)
+    off = -2 * CORD_R * (1 - PINCH * pin)             # outward by one (squeezed) diameter
     P2 = pos + n_in * off[:, None]
-    if side < 0:
-        P2 = P2 * np.array([-1.0, 1.0])             # mirror -> left strap
-    u = s_j - s                                     # distance from junction
-    return P2, u, pinch
-
-
-def build_strap(side, m=144):
-    P2, u, pinch = strap_centreline(side)
     C, T, N = frames_from_polyline(P2)
-    # gravity sag of the free side arcs when the ring lies flat (Z down)
-    K = len(C)
-    secs = np.empty((K, m, 2))
-    wj, tj, rj = PLATE_W - 0.07, PLATE_T - 0.07, PLATE_R - 0.05
-    for i in range(K):
-        x = u[i] / TAPER_LEN
-        k = (1 - smoothstep(x)) ** 1.6
-        kt = (1 - smoothstep(x * 1.4))
-        w = CORD_R + (wj - CORD_R) * k
-        t = CORD_R + (tj - CORD_R) * kt
-        r = CORD_R + (rj - CORD_R) * (1 - smoothstep(x * 1.15)) ** 1.2
-        r = min(r, w, t)
-        sec = rounded_rect(w, t, r, m)
-        # pinch inside the keepers
-        sec[:, 0] *= 1 - PINCH * pinch[i]
-        sec[:, 1] *= 1 - 0.5 * PINCH * pinch[i]
+    secs = np.empty((n, m, 2))
+    circ = rounded_rect(CORD_R, CORD_R, CORD_R, m)
+    for i in range(n):
+        sec = circ.copy()
+        sec[:, 0] *= 1 - PINCH * pin[i] + 0.018 * bul[i]
+        sec[:, 1] *= 1 - 0.4 * PINCH * pin[i] + 0.012 * bul[i]
         secs[i] = sec
-    # entry lip at the junction: small round-over
-    nf, f = 5, 0.14
-    lead_c, lead_s = [], []
-    for j in range(nf, 0, -1):
-        a = j / nf * np.pi / 2
-        lead_c.append(C[0] + T[0] * (f - f * np.sin(a)) * 1.0)
-        sc = secs[0].copy()
-        d = f * (1 - np.cos(a))
-        sc[:, 0] *= (tj - d) / tj
-        sc[:, 1] *= (wj - d) / wj
-        lead_s.append(sc)
-    # shift the body start by f so the lip does not overlap
-    start = int(np.ceil(f / 0.2)) + 1
-    # hemispherical tip
-    nt = 14
-    tip_c, tip_s = [], []
-    for j in range(1, nt + 1):
-        a = j / nt * np.pi / 2 * 0.985
-        tip_c.append(C[-1] + T[-1] * CORD_R * np.sin(a))
-        tip_s.append(secs[-1] * np.cos(a))
-    cen = np.vstack([np.array(lead_c), C[start:], np.array(tip_c)])
-    sec_all = np.concatenate([np.array(lead_s), secs[start:], np.array(tip_s)])
-    Tn = np.vstack([np.repeat(T[:1], nf, 0), T[start:], np.repeat(T[-1:], nt, 0)])
-    Nn = np.vstack([np.repeat(N[:1], nf, 0), N[start:], np.repeat(N[-1:], nt, 0)])
-    if side < 0:
-        # mirrored path runs clockwise -> flip normal so that (n,z) stays right handed
-        pass
+    nt = 16
+    def tip(Cc, Tt, sec, sign):
+        cen, ss = [], []
+        order = range(nt, 0, -1) if sign > 0 else range(1, nt + 1)
+        for j in order:
+            a = j / nt * np.pi / 2 * 0.985
+            # moulded ends are slightly flatter than a hemisphere
+            cen.append(Cc - sign * Tt * CORD_R * 0.82 * np.sin(a))
+            ss.append(sec * np.cos(a) ** 0.85)
+        return cen, ss
+    c0, s0 = tip(C[0], T[0], secs[0], +1)
+    c1, s1 = tip(C[-1], T[-1], secs[-1], -1)
+    cen = np.vstack([np.array(c0), C, np.array(c1)])
+    sec_all = np.concatenate([np.array(s0), secs, np.array(s1)])
+    Tn = np.vstack([np.repeat(T[:1], nt, 0), T, np.repeat(T[-1:], nt, 0)])
+    Nn = np.vstack([np.repeat(N[:1], nt, 0), N, np.repeat(N[-1:], nt, 0)])
     V, F, UV = sweep(cen, Tn, Nn, sec_all)
-    return V, F, UV
+    return V, F, UV, None
 
 
-def build_keeper(sign, n_around=96, n_prof=40):
-    """Stadium tube sleeve centred at s = sign*KEEPER_S."""
+def keeper_frame(sign):
     s = sign * KEEPER_S
     c2 = CURVE.pos(np.array([s]))[0]
     t2, n2 = CURVE.frame(np.array([s]))
-    t2, n2 = t2[0], n2[0]
-    T = np.array([t2[0], t2[1], 0.0])
-    N = np.array([n2[0], n2[1], 0.0])
+    T = np.array([t2[0][0], t2[0][1], 0.0])
+    N = np.array([n2[0][0], n2[0][1], 0.0])
+    # sleeve centre sits between the ring cord (on the curve) and the bar (outside)
+    C = np.array([c2[0], c2[1], 0.0]) - N * CORD_R * (1 - PINCH)
+    return C, T, N
+
+
+def build_keeper(sign, n_around=128, n_prof=56):
+    """Closed stadium-section sleeve with generously rounded, slightly barrelled
+    outside (a tumbled, polished stamping)."""
+    C, T, N = keeper_frame(sign)
     Z = np.array([0.0, 0.0, 1.0])
-    C = np.array([c2[0], c2[1], 0.0])
-    ri = CORD_R * (1 - 0.5 * PINCH) + 0.005           # inner radius (Z half width)
-    hs = CORD_R * (1 - PINCH) * 2 - ri                  # half straight length
-    # stadium centre path (mid wall) parametrised by arclength
+    ri = CORD_R * (1 - 0.4 * PINCH) + 0.006             # inner radius = Z half width
+    hs = 2 * CORD_R * (1 - PINCH) - ri + 0.004           # half straight length (radial)
     rm = ri + KEEPER_WALL / 2
     per = 4 * hs + 2 * np.pi * rm
     pts, nrm = [], []
@@ -339,17 +342,15 @@ def build_keeper(sign, n_around=96, n_prof=40):
         else:
             dd = d - 3 * hs - 2 * np.pi * rm
             pts.append((-hs + dd, rm)); nrm.append((0, 1))
-    pts = np.array(pts); nrm = np.array(nrm)          # (n-coord, z-coord)
-    # wall profile: rounded rect in (along T = a, wall normal = b)
-    prof = rounded_rect(KEEPER_LEN / 2, KEEPER_WALL / 2, 0.26, n_prof)  # (b, a)
-    # very slight barrel on the outside for livelier reflections
+    pts = np.array(pts); nrm = np.array(nrm)
+    prof = rounded_rect(KEEPER_LEN / 2, KEEPER_WALL / 2, 0.44, n_prof)     # (b, a)
     V = []
     for k in range(n_around):
         base = C + N * pts[k, 0] + Z * pts[k, 1]
         wn = N * nrm[k, 0] + Z * nrm[k, 1]
         for j in range(n_prof):
             b, a = prof[j]
-            bar = 0.04 * (1 - (a / (KEEPER_LEN / 2)) ** 2) if b > 0 else 0.0
+            bar = 0.10 * (1 - (a / (KEEPER_LEN / 2)) ** 2) if b > 0 else 0.0
             V.append(base + wn * (b + bar) + T * a)
     V = np.array(V)
     F = []
@@ -360,27 +361,24 @@ def build_keeper(sign, n_around=96, n_prof=40):
             F.append((k * n_prof + j, k * n_prof + j2, k2 * n_prof + j2, k2 * n_prof + j))
     uu = np.repeat(np.arange(n_around) / n_around, n_prof)
     vv = np.tile(np.arange(n_prof) / n_prof, n_around)
-    return V, F, np.stack([uu, vv], 1)
+    return V, F, np.stack([uu, vv], 1), None
 
 
-def lathe(profile, seg=160, axis_origin_y=0.0):
-    """profile: (P,2) of (radius, y) open polyline starting and ending on the
-    axis (r=0).  Revolved around the local Y axis."""
-    P = len(profile)
-    V = []
-    ring_index = []
-    for i, (r, y) in enumerate(profile):
+def lathe(profile, seg=192):
+    """profile (P,2) of (radius, y), starting and ending on the axis; revolved
+    around local Y."""
+    V, ring = [], []
+    for r, y in profile:
         if r < 1e-9:
-            ring_index.append((len(V), 1))
-            V.append((0.0, y, 0.0))
+            ring.append((len(V), 1)); V.append((0.0, y, 0.0))
         else:
-            ring_index.append((len(V), seg))
+            ring.append((len(V), seg))
             for k in range(seg):
                 a = 2 * np.pi * k / seg
                 V.append((r * np.cos(a), y, r * np.sin(a)))
     F = []
-    for i in range(P - 1):
-        (b0, n0), (b1, n1) = ring_index[i], ring_index[i + 1]
+    for i in range(len(profile) - 1):
+        (b0, n0), (b1, n1) = ring[i], ring[i + 1]
         for k in range(seg):
             k2 = (k + 1) % seg
             if n0 == 1 and n1 == 1:
@@ -397,84 +395,118 @@ def lathe(profile, seg=160, axis_origin_y=0.0):
     return V, F, UV
 
 
-def fillet_arc(cx, cy, r, a0, a1, n=8):
+def arc(cx, cy, r, a0, a1, n=10):
     return [(cx + r * np.cos(a), cy + r * np.sin(a)) for a in np.linspace(a0, a1, n)]
 
 
-BEZEL_Y = dict(bottom=B_RING - PLATE_T - 0.75,   # dome apex of the sensor back
-               wall0=B_RING - PLATE_T - 0.05,
-               rim=B_RING + PLATE_T + 1.55,
-               seat=B_RING + PLATE_T + 0.35)
+Y_OUT = B_RING + PLATE_T + PLATE_CROWN          # outer face of the bar at the top
+Y_IN = B_RING - PLATE_T - PLATE_CROWN           # wrist-side face
+BEZEL_Y = dict(boss=Y_IN - 0.85, wall0=Y_IN + 0.15, rim=Y_OUT + RIM_ABOVE, seat=Y_OUT + RIM_ABOVE - 1.25)
 
 
 def build_bezel():
-    yb, yw, yr, ys = BEZEL_Y['bottom'], BEZEL_Y['wall0'], BEZEL_Y['rim'], BEZEL_Y['seat']
+    yb, yw, yr, ys = BEZEL_Y['boss'], BEZEL_Y['wall0'], BEZEL_Y['rim'], BEZEL_Y['seat']
     ro, ri = BEZEL_RO, BEZEL_RI
     prof = [(0.0, yb)]
-    # shallow dome of the sensor back
-    Rd = 5.9
-    for r in np.linspace(0.5, Rd, 14):
-        prof.append((r, yb + (yw - 0.25 - yb) * (r / Rd) ** 2.2))
-    # bottom outer fillet up to the wall
-    prof += fillet_arc(ro - 0.9, yw + 0.65, 0.9, -np.pi / 2 + 0.25, 0, 12)
-    # top outer fillet
-    prof += fillet_arc(ro - 0.38, yr - 0.38, 0.38, 0, np.pi / 2, 12)
-    # flat rim then inner fillet into the bore
-    prof += fillet_arc(ri + 0.16, yr - 0.16, 0.16, np.pi / 2, np.pi, 8)
-    prof += [(ri, ys + 0.05), (ri - 0.02, ys), (0.0, ys)]
-    return lathe(np.array(prof))
+    Rd = ro - 1.2                                      # shallow domed boss on the wrist side
+    for r in np.linspace(0.6, Rd, 16):
+        prof.append((r, yb + (yw - 0.35 - yb) * (r / Rd) ** 2.4))
+    prof += arc(ro - 1.2, yw + 0.85, 1.2, -np.pi / 2 + 0.2, 0, 14)[:-1]
+    # very slightly barrelled wall
+    y0, y1 = yw + 0.85, yr - 0.95
+    for yy in np.linspace(y0, y1, 9):
+        tt = (yy - y0) / (y1 - y0)
+        prof.append((ro + 0.045 * np.sin(np.pi * tt), yy))
+    # stepped lip: shoulder fillet, small land, then the raised inner lip
+    step = 0.42
+    prof += arc(ro - 0.38, yr - 0.95, 0.38, 0, np.pi / 2, 10)[1:]          # top of outer wall -> shoulder
+    prof += [(ro - step + 0.02, yr - 0.57)]
+    prof += arc(ro - step + 0.14, yr - 0.43, 0.14, np.pi, np.pi / 2, 6)    # concave corner up to the lip
+    prof += arc(ro - step - 0.08 + 0.0, yr - 0.20, 0.20, np.pi / 2 - 0.9, np.pi / 2, 5)[1:]
+    lip_r = ro - step - 0.08
+    prof += arc(ri + 0.17, yr - 0.17, 0.17, np.pi / 2, np.pi, 8)            # lip crown into the bore
+    prof += [(ri, ys + 0.08), (ri - 0.03, ys), (0.0, ys)]
+    # clean up: radii must not go negative / unsorted duplicates
+    out = [prof[0]]
+    for p in prof[1:]:
+        if abs(p[0] - out[-1][0]) + abs(p[1] - out[-1][1]) > 1e-4:
+            out.append(p)
+    V, F, UV = lathe(np.array(out))
+    return V, F, UV, None
 
 
 def build_pearl():
     ys, yr = BEZEL_Y['seat'], BEZEL_Y['rim']
-    yg = yr - 0.22                      # girdle just below the metal rim
-    h = 1.15                            # dome height
+    yg = yr - 0.16                         # girdle sits just under the metal lip
+    h = 1.25                               # dome height above the girdle (proud cabochon)
     R = (PEARL_R ** 2 + h ** 2) / (2 * h)
-    prof = [(0.0, ys + 0.01), (PEARL_R - 0.05, ys + 0.01), (PEARL_R, ys + 0.06)]
-    # girdle fillet
-    a_edge = np.arcsin((PEARL_R - 0.0) / R)
-    prof += fillet_arc(PEARL_R - 0.22, yg - 0.05, 0.22, 0, np.pi / 2 - a_edge * 0.9, 7)
-    r_start = prof[-1][0]
-    y_start = prof[-1][1]
-    cy = y_start - np.sqrt(max(R ** 2 - r_start ** 2, 0))
-    for r in np.linspace(r_start, 0.0, 40)[1:]:
+    prof = [(0.0, ys + 0.012), (PEARL_R - 0.06, ys + 0.012), (PEARL_R, ys + 0.07), (PEARL_R, yg - 0.30)]
+    prof += arc(PEARL_R - 0.30, yg - 0.30, 0.30, 0, np.pi / 2 * 0.72, 8)[1:]
+    r0, y0 = prof[-1]
+    cy = y0 - np.sqrt(R ** 2 - r0 ** 2)
+    for r in np.linspace(r0, 0.0, 44)[1:]:
         prof.append((r, cy + np.sqrt(R ** 2 - r ** 2)))
-    return lathe(np.array(prof), seg=192)
+    V, F, UV = lathe(np.array(prof), seg=224)
+    return V, F, UV, None
 
 
 def build_all():
-    parts = {}
-    parts['Plate'] = build_plate()
-    parts['Bezel'] = build_bezel()
-    parts['Pearl'] = build_pearl()
-    parts['StrapR'] = build_strap(+1)
-    parts['StrapL'] = build_strap(-1)
-    parts['KeeperA'] = build_keeper(+1)
-    parts['KeeperB'] = build_keeper(-1)
-    return parts
+    return dict(Plate=build_plate(), Bezel=build_bezel(), Pearl=build_pearl(), Strap=build_strap(),
+                Bar=build_bar(), KeeperA=build_keeper(+1), KeeperB=build_keeper(-1))
 
 
-def resting_transform(parts):
-    """Find the pose of the bracelet lying on a horizontal plane (local Z up):
-    it rests on the bezel wall and the two keepers.  Returns a 4x4 matrix
-    (in mm) = translate(z) * rotX(tilt)."""
-    mod = np.vstack([parts['Bezel'][0], parts['Plate'][0]])
-    keep = np.vstack([parts['KeeperA'][0], parts['KeeperB'][0]])
+MODULE_PARTS = ('Plate', 'Bezel', 'Pearl')
 
-    def minz(V, a):
-        return (V[:, 1] * np.sin(a) + V[:, 2] * np.cos(a)).min()
 
-    lo, hi = 0.0, np.radians(15)
-    for _ in range(60):
-        mid = (lo + hi) / 2
-        if minz(mod, mid) < minz(keep, mid):
-            lo = mid
-        else:
-            hi = mid
-    a = (lo + hi) / 2
-    z0 = -minz(keep, a)
+def module_matrix(parts):
+    """4x4 (mm) pose of the rigid module resting on its bezel wall, tilted so
+    the pearl looks slightly upwards."""
+    a = MODULE_TILT
     M = np.eye(4)
     M[1, 1], M[1, 2] = np.cos(a), -np.sin(a)
     M[2, 1], M[2, 2] = np.sin(a), np.cos(a)
-    M[2, 3] = z0
-    return M, a
+    mod = np.vstack([parts[k][0] for k in MODULE_PARTS])
+    z = mod[:, 1] * np.sin(a) + mod[:, 2] * np.cos(a)
+    M[2, 3] = -z.min()
+    return M
+
+
+def keeper_height(parts):
+    return -min(parts['KeeperA'][0][:, 2].min(), parts['KeeperB'][0][:, 2].min())
+
+
+def flat_height(s, hk):
+    """Centre-line height of a cord lying on the table; lifted to the sleeve
+    centre near the keepers."""
+    k = 1 - smoothstep((np.abs(s) - 9.0) / 14.0)
+    return CORD_R + 0.03 + (hk - CORD_R - 0.03) * k
+
+
+def assemble():
+    """Parts in the resting pose (mm, table at z=0).  Returns (parts, info)."""
+    parts = build_all()
+    M = module_matrix(parts)
+    hk = keeper_height(parts)
+    out = {}
+    for k in MODULE_PARTS:
+        V, F, UV, _ = parts[k]
+        Vh = np.c_[V, np.ones(len(V))] @ M.T
+        out[k] = (Vh[:, :3], F, UV)
+    for k in ('KeeperA', 'KeeperB', 'Bar'):
+        V, F, UV, _ = parts[k]
+        V = V.copy(); V[:, 2] += hk
+        out[k] = (V, F, UV)
+    V, F, UV, ex = parts['Strap']
+    Vmod = (np.c_[V, np.ones(len(V))] @ M.T)[:, :3]
+    Vflat = V.copy(); Vflat[:, 2] += flat_height(ex['s'], hk)
+    w = (1 - smoothstep(ex['u'] / SAG_LEN))[:, None]
+    out['Strap'] = (w * Vmod + (1 - w) * Vflat, F, UV)
+    info = dict(module_matrix=M, keeper_height=hk, min_z={k: float(v[0][:, 2].min()) for k, v in out.items()})
+    return out, info
+
+
+if __name__ == '__main__':
+    parts, info = assemble()
+    for k, (V, F, UV) in parts.items():
+        print(k, V.shape, len(F), V.min(0).round(2), V.max(0).round(2))
+    print(info['min_z'], 'keeper h', info['keeper_height'], 'S_J', S_J, 'perimeter', CURVE.total)
