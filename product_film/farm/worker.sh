@@ -8,8 +8,12 @@ cd "$(dirname "$0")/.."
 A=$1; B=$2; SPP=${3:-0}
 PY=/opt/bvenv/bin/python
 [ -x "$PY" ] || ./setup_env.sh
-[ -f assets/tex/trav_height.npy ] || $PY src/textures.py assets/tex
-[ -f blend/wellness_bracelet_film.blend ] || $PY src/build_scene.py
+# textures are regenerated when their generator changed; the scene is always rebuilt (seconds)
+H=$(md5sum src/textures.py | cut -d' ' -f1)
+if [ ! -f assets/tex/trav_height.npy ] || [ "$(cat assets/tex/.stamp 2>/dev/null)" != "$H" ]; then
+  $PY src/textures.py assets/tex; echo "$H" > assets/tex/.stamp
+fi
+$PY src/build_scene.py 2>&1 | grep -E "saved|Error|Traceback" || true
 OUT=farm/frames
 mkdir -p "$OUT" farm/out
 ARGS=(--frames "$A-$B" --skip-existing)
