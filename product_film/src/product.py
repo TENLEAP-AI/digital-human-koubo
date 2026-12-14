@@ -32,7 +32,7 @@ A_RING, B_RING, N_SUPER = 32.0, 26.6, 2.18     # centre-line superellipse (nearl
 CORD_R = 2.0
 PLATE_X = 21.25                                # half chord of the metal bar
 PLATE_W, PLATE_T, PLATE_R = 3.85, 2.05, 1.15   # half width (Z), half thickness, edge radius
-PLATE_CROWN = 0.14
+PLATE_CROWN = 0.42
 TAPER_LEN = 13.0
 KEEPER_S = 4.6                                 # keeper centre arclength from the bottom
 KEEPER_LEN = 4.8
@@ -45,7 +45,7 @@ RIM_ABOVE = 1.55                               # rim height above the bar's oute
 SADDLE_HALF = 8.1                              # half length of the saddle that fairs the housing into the bar
 TAIL_TIP = 9.9                                 # arclength of the tail tips beyond the bottom centre
 MODULE_TILT = np.radians(3.2)                  # resting tilt of the rigid module
-SAG_LEN = 30.0
+SAG_LEN = 26.0
 
 
 def smoothstep(x):
@@ -254,7 +254,7 @@ def build_tail(side, m=160, ds=0.18):
         pos = pos - n_in * outer_offset(s)[:, None]
     C, T, N = frames_from_polyline(pos)
     u = np.abs(side * S_J - s)
-    wj, tj, rj = PLATE_W - 0.11, PLATE_T - 0.11, PLATE_R - 0.08
+    wj, tj, rj = PLATE_W - 0.17, PLATE_T - 0.17 + PLATE_CROWN * 0.5, PLATE_R - 0.08
     pin, bul = pinch_profile(s), bulge_profile(s)
     secs = np.empty((n, m, 2))
     for i in range(n):
@@ -267,7 +267,7 @@ def build_tail(side, m=160, ds=0.18):
         sec[:, 0] *= 1 - PINCH * pin[i] + 0.018 * bul[i]
         sec[:, 1] *= 1 - 0.4 * PINCH * pin[i] + 0.012 * bul[i]
         secs[i] = sec
-    f, nf = 0.16, 5
+    f, nf = 0.26, 6
     c0, s0 = end_fillet(C[0], T[0], N[0], secs[0], tj, wj, f, nf, +1)
     k0 = int(np.ceil(f / ds)) + 1
     nt = 16

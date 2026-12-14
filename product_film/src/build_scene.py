@@ -17,26 +17,27 @@ import shots as SH
 
 TEX = os.path.join(ROOT, 'assets', 'tex')
 TILE_M = 0.42
-MAX_DEPTH_M = 0.0014
+MAX_DEPTH_M = 0.0009
 UV_ROT = math.radians(14.0)
-UV_OFF = (0.137, 0.303)
+UV_OFF = (0.1911, 0.9904)        # chosen so that open pores lie in front of the module
 
 CFG = dict(
     yaw=math.radians(150.0),           # bracelet rotation on the table
     sun_dir=(0.72, -0.50, -0.48),      # direction the sunlight travels
     sun_strength=6.0,
-    sun_angle=math.radians(1.1),
-    sun_color=(1.0, 0.86, 0.70),
-    sky_power=16.0,
-    sky_color=(0.80, 0.90, 1.0),
+    sun_angle=math.radians(2.4),       # sun through a light diffusion frame
+    sun_color=(1.0, 0.90, 0.78),
+    sky_power=20.0,
+    sky_color=(0.72, 0.86, 1.0),
     silk_power=4.5,
-    top_power=1.6,
+    top_power=5.0,
     strip_power=3.0,
+    kicker_power=1.3,
     silk_color=(1.0, 0.97, 0.93),
     wall_albedo=0.42,
     disp_half=0.135, disp_fine_half=0.05, disp_step=0.00011,
     leaf_seed=7,
-    dust_seed=21, dust_table_fibres=130, dust_table_specks=380, dust_sil_fibres=46, dust_sil_specks=380,
+    dust_seed=21, dust_table_fibres=130, dust_table_specks=380, dust_sil_fibres=42, dust_sil_specks=420,
 )
 
 
@@ -173,7 +174,7 @@ def mat_rose_gold(name, aniso=0.3):
     fine = noise(nt, obj, 5200.0, detail=2, rough=0.6)
     film = math_node(nt, 'ADD', maprange(nt, smudge.outputs['Fac'], 0.44, 0.66, 0.0, 1.0),
                      math_node(nt, 'MULTIPLY', maprange(nt, wipe.outputs['Fac'], 0.52, 0.70, 0.0, 1.0), 0.6))
-    r1 = maprange(nt, film, 0.0, 1.6, 0.035, 0.20)
+    r1 = maprange(nt, film, 0.0, 1.6, 0.05, 0.24)
     r2 = math_node(nt, 'MULTIPLY', fine.outputs['Fac'], 0.03)
     L(nt, math_node(nt, 'ADD', r1, r2), b.inputs['Roughness'])
     # --- hairline scratches (random directions) + a few deeper ones
@@ -185,7 +186,7 @@ def mat_rose_gold(name, aniso=0.3):
         nz = noise(nt, obj, 1.0, detail=0.0, rough=0.5, mapping_scale=sc, rot=rot)
         s = maprange(nt, nz.outputs['Fac'], lo, hi, 0.0, amp)
         h = s if h is None else math_node(nt, 'ADD', h, s)
-    n_scr = bump(nt, h, 1.0, 3.2e-7)
+    n_scr = bump(nt, h, 1.0, 8.0e-7)
     # --- polishing waviness ("orange peel", ~0.1 deg) so that reflections are not ideal
     wav = noise(nt, obj, 650.0, detail=1.0, rough=0.5, dist=0.3)
     n_all = bump(nt, wav.outputs['Fac'], 1.0, 4.0e-6, normal=n_scr)
@@ -193,7 +194,7 @@ def mat_rose_gold(name, aniso=0.3):
     b.inputs['Anisotropic'].default_value = aniso
     tg = N(nt, 'ShaderNodeTangent', direction_type='UV_MAP')
     L(nt, tg.outputs[0], b.inputs['Tangent'])
-    tint = ramp(nt, film, [(0.0, (0.900, 0.600, 0.470, 1)), (1.0, (0.870, 0.585, 0.465, 1))])
+    tint = ramp(nt, film, [(0.0, (0.905, 0.640, 0.540, 1)), (1.0, (0.875, 0.620, 0.530, 1))])
     L(nt, tint.outputs[0], b.inputs['Base Color'])
     return m
 
@@ -221,11 +222,11 @@ def mat_silicone(name):
     b.inputs['Subsurface Scale'].default_value = 0.0008
     b.inputs['Subsurface Anisotropy'].default_value = 0.2
     b.inputs['IOR'].default_value = 1.41
-    b.inputs['Sheen Weight'].default_value = 0.06
+    b.inputs['Sheen Weight'].default_value = 0.16
     b.inputs['Sheen Roughness'].default_value = 0.42
     b.inputs['Sheen Tint'].default_value = (1.0, 0.97, 0.94, 1)
     rv = noise(nt, obj, 700.0, detail=2)
-    rbase = maprange(nt, rv.outputs['Fac'], 0.3, 0.7, 0.54, 0.66)
+    rbase = maprange(nt, rv.outputs['Fac'], 0.3, 0.7, 0.46, 0.58)
     L(nt, math_node(nt, 'SUBTRACT', rbase, math_node(nt, 'MULTIPLY', oilm, 0.14)), b.inputs['Roughness'])
     g1 = noise(nt, obj, 42000.0, detail=2, rough=0.7)
     g2 = noise(nt, obj, 9000.0, detail=2, rough=0.6)
@@ -241,63 +242,59 @@ def mat_silicone(name):
         pl = ridge if pl is None else math_node(nt, 'ADD', pl, ridge)
     irr = noise(nt, obj, 1500.0, detail=2)
     pl = math_node(nt, 'MULTIPLY', pl, maprange(nt, irr.outputs['Fac'], 0.3, 0.7, 0.35, 1.0))
-    n1 = bump(nt, hgt, 0.6, 5.0e-6)
+    n1 = bump(nt, hgt, 0.8, 9.0e-6)
     n2 = bump(nt, pl, 0.9, 3.0e-5, normal=n1)
     L(nt, n2, b.inputs['Normal'])
     return m
 
 
 def mat_pearl(name):
-    """White mother-of-pearl cabochon.  Three things make nacre read as nacre:
-      * a polished, optically flat surface (sharp reflection of the light source),
-      * below it, tilted aragonite platelets: broad silky lustre patches that
-        brighten / darken as the view changes (chatoyance),
-      * interference colour (soft pink / green) that follows the platelet tilt
-        and the viewing angle, over a translucent white body."""
+    """White mother-of-pearl cabochon.
+      * the cloudy growth pattern lives in the body (it is the same from every
+        angle, like the real shell), with faint pink / blue-green interference
+        tints that shift with the viewing angle,
+      * a soft, broad lustre from the platelet layer under the surface,
+      * a polished, optically flat surface that mirrors the light source crisply."""
     m = bpy.data.materials.new(name)
     nt = nt_clear(m)
     out = N(nt, 'ShaderNodeOutputMaterial')
     tc = N(nt, 'ShaderNodeTexCoord')
     obj = tc.outputs['Object']
-    # platelet tilt field: flowing blotches a few mm across, stretched like growth layers
-    flow = noise(nt, obj, 150.0, detail=1.5, rough=0.5, dist=1.6, mapping_scale=(1.0, 0.2, 1.9), rot=(0, 0.6, 0))
-    blot = noise(nt, obj, 310.0, detail=2.0, rough=0.55, dist=1.0, mapping_scale=(1.3, 0.2, 1.0), rot=(0, 2.1, 0))
-    silk = noise(nt, obj, 900.0, detail=2.0, rough=0.6, dist=1.5)
-    tilt = math_node(nt, 'ADD', math_node(nt, 'MULTIPLY', flow.outputs['Fac'], 1.0),
-                     math_node(nt, 'MULTIPLY', blot.outputs['Fac'], 0.55))
-    n_plate = bump(nt, tilt, 1.0, 3.2e-4)             # platelet normals (sub-surface layer only)
-    # interference colour: phase from platelet tilt + viewing angle
+    flow = noise(nt, obj, 150.0, detail=2.5, rough=0.55, dist=1.7, mapping_scale=(1.0, 0.2, 1.8), rot=(0, 0.6, 0))
+    blot = noise(nt, obj, 300.0, detail=2.0, rough=0.55, dist=1.1, mapping_scale=(1.3, 0.2, 1.0), rot=(0, 2.1, 0))
+    hue_n = noise(nt, obj, 95.0, detail=1.0, rough=0.5, dist=0.8, mapping_scale=(1.0, 0.2, 1.3), rot=(0, 1.3, 0))
+    tilt = math_node(nt, 'ADD', flow.outputs['Fac'], math_node(nt, 'MULTIPLY', blot.outputs['Fac'], 0.55))
+    n_plate = bump(nt, tilt, 1.0, 2.3e-4)
     lw = N(nt, 'ShaderNodeLayerWeight')
     lw.inputs['Blend'].default_value = 0.5
-    L(nt, n_plate, lw.inputs['Normal'])
-    ph = math_node(nt, 'FRACT', math_node(nt, 'ADD', math_node(nt, 'MULTIPLY', tilt, 1.35),
-                                          math_node(nt, 'MULTIPLY', lw.outputs['Facing'], 1.9)))
-    iri = ramp(nt, ph, [(0.00, (1.00, 0.86, 0.90, 1)), (0.22, (1.00, 0.95, 0.88, 1)), (0.45, (0.86, 1.00, 0.92, 1)),
-                        (0.68, (0.87, 0.93, 1.00, 1)), (0.86, (0.97, 0.88, 1.00, 1)), (1.00, (1.00, 0.86, 0.90, 1))])
-    body_c = ramp(nt, tilt, [(0.25, (0.80, 0.775, 0.74, 1)), (0.55, (0.90, 0.88, 0.85, 1)), (0.85, (0.86, 0.85, 0.83, 1))])
-    # translucent body under a polished surface
+    ph = math_node(nt, 'FRACT', math_node(nt, 'ADD', math_node(nt, 'MULTIPLY', hue_n.outputs['Fac'], 2.2),
+                                          math_node(nt, 'MULTIPLY', lw.outputs['Facing'], 1.6)))
+    iri = ramp(nt, ph, [(0.00, (1.00, 0.80, 0.87, 1)), (0.25, (1.00, 0.96, 0.86, 1)), (0.50, (0.80, 1.00, 0.93, 1)),
+                        (0.72, (0.82, 0.90, 1.00, 1)), (1.00, (1.00, 0.80, 0.87, 1))])
+    cloud_c = ramp(nt, tilt, [(0.30, (0.50, 0.49, 0.475, 1)), (0.52, (0.90, 0.89, 0.87, 1)),
+                              (0.74, (0.66, 0.655, 0.65, 1)), (1.00, (0.93, 0.92, 0.905, 1))])
+    body_c = mix_color(nt, 0.55, cloud_c.outputs[0], iri.outputs[0], 'MULTIPLY')
     body = N(nt, 'ShaderNodeBsdfPrincipled')
-    L(nt, body_c.outputs[0], body.inputs['Base Color'])
-    body.inputs['Roughness'].default_value = 0.45
+    L(nt, body_c, body.inputs['Base Color'])
+    body.inputs['Roughness'].default_value = 0.42
     body.inputs['IOR'].default_value = 1.53
-    body.inputs['Subsurface Weight'].default_value = 0.7
-    body.inputs['Subsurface Radius'].default_value = (1.0, 0.92, 0.84)
-    body.inputs['Subsurface Scale'].default_value = 0.0009
+    body.inputs['Subsurface Weight'].default_value = 0.30
+    body.inputs['Subsurface Radius'].default_value = (1.0, 0.93, 0.86)
+    body.inputs['Subsurface Scale'].default_value = 0.0005
     body.inputs['Coat Weight'].default_value = 1.0
-    body.inputs['Coat Roughness'].default_value = 0.025
+    body.inputs['Coat Roughness'].default_value = 0.03
     body.inputs['Coat IOR'].default_value = 1.60
-    # platelet lustre: broad anisotropic reflection off the tilted layers, tinted by interference
     lus = N(nt, 'ShaderNodeBsdfPrincipled')
-    L(nt, mix_color(nt, 0.72, (0.93, 0.92, 0.90, 1), iri.outputs[0], 'MULTIPLY'), lus.inputs['Base Color'])
+    L(nt, mix_color(nt, 0.85, (0.95, 0.94, 0.93, 1), iri.outputs[0], 'MULTIPLY'), lus.inputs['Base Color'])
     lus.inputs['Metallic'].default_value = 1.0
-    L(nt, maprange(nt, silk.outputs['Fac'], 0.3, 0.7, 0.24, 0.36), lus.inputs['Roughness'])
-    lus.inputs['Anisotropic'].default_value = 0.55
+    lus.inputs['Roughness'].default_value = 0.33
+    lus.inputs['Anisotropic'].default_value = 0.4
     L(nt, n_plate, lus.inputs['Normal'])
     lus.inputs['Coat Weight'].default_value = 1.0
-    lus.inputs['Coat Roughness'].default_value = 0.025
+    lus.inputs['Coat Roughness'].default_value = 0.03
     lus.inputs['Coat IOR'].default_value = 1.60
     mix = N(nt, 'ShaderNodeMixShader')
-    mix.inputs[0].default_value = 0.42
+    mix.inputs[0].default_value = 0.34
     L(nt, body.outputs[0], mix.inputs[1])
     L(nt, lus.outputs[0], mix.inputs[2])
     L(nt, mix.outputs[0], out.inputs[0])
@@ -398,7 +395,7 @@ def build_product():
     gold_keeper = mat_rose_gold('RoseGold_Keeper', aniso=0.20)
     sil = mat_silicone('Silicone_Taupe')
     pearl = mat_pearl('MotherOfPearl')
-    mats = dict(Plate=gold_plate, Bezel=gold_turned, Pearl=pearl, Strap=sil, Bar=sil,
+    mats = dict(Plate=gold_plate, Saddle=gold_plate, Bezel=gold_turned, Pearl=pearl, StrapR=sil, StrapL=sil,
                 KeeperA=gold_keeper, KeeperB=gold_keeper)
     objs = {}
     for k, (V, F, UV) in parts.items():
@@ -675,9 +672,12 @@ def build_lights():
     so.rotation_euler = d.to_track_quat('-Z', 'Y').to_euler()
     W = WIN
     cy, cz = (W['y0'] + W['y1']) / 2, (W['z0'] + W['z1']) / 2
+    # cool skylight through the window: the fill that makes the shadows bluer than the key
     light_area('Sky_Window', (ROOM['x0'] + 0.03, cy, cz), (0.2, 0.0, 0.0), W['y1'] - W['y0'], CFG['sky_power'],
                CFG['sky_color'], size_y=W['z1'] - W['z0'], soft_edge=False)
-    # 1.2 x 0.8 m silk on a frame, front-left: lights the shadow side of the product
+    # overhead 1.8 m silk with a hot centre: the gradient the upward-facing metal mirrors
+    light_area('Silk_Top', (0.10, -0.12, 1.10), (0, 0, 0), 1.8, CFG['top_power'], (0.93, 0.96, 1.0), size_y=1.8)
+    # 1.2 x 0.8 m silk, front-left: lights the shadow side of the product
     light_area('Silk_Key', (-0.62, -0.95, 0.42), (0, 0, 0.02), 1.2, CFG['silk_power'], CFG['silk_color'], size_y=0.8)
     # narrow strip box: draws the long highlight along the polished metal.  In the
     # opening shot a grip slides it along its rail, so the highlight travels.
@@ -689,22 +689,34 @@ def build_lights():
         e = 1 - (1 - t) ** 2.2
         strip.location = p0.lerp(p1, e)
         strip.keyframe_insert('location', frame=f)
-    light_area('Silk_Top', (0.05, -0.05, 1.15), (0, 0, 0), 1.3, CFG['top_power'], CFG['silk_color'], size_y=1.3)
+    # second strip, camera right and a little behind: edge line on the far side
+    light_area('Strip_Rim', (0.62, -0.30, 0.22), (0, 0, 0.01), 0.07, CFG['strip_power'] * 0.7, CFG['silk_color'],
+               size_y=0.6, soft_edge=False)
+    # small bare kicker far up front: pin glints on bevels and on the cabochon
+    # (2 % of the key, its shadow is not visible)
+    kd = bpy.data.lights.new('Kicker', 'POINT')
+    kd.energy = CFG['kicker_power']
+    kd.shadow_soft_size = 0.008
+    kd.color = (1.0, 0.95, 0.88)
+    ko = bpy.data.objects.new('Kicker', kd)
+    bpy.context.scene.collection.objects.link(ko)
+    ko.location = (-0.38, -0.92, 0.62)
     white = mat_simple('FoamCore_White', (0.86, 0.86, 0.84), 0.75)
     black = mat_simple('Flag_Black', (0.012, 0.012, 0.012), 0.95)
     plane_obj('BounceCard', (0.42, -0.12, 0.21), Vector((0.10, 0.30, 0.0)), Vector((0.05, -0.017, 0.21)), white)
     plane_obj('BlackFlag', (0.30, -0.66, 0.26), Vector((0.30, 0.12, 0.0)), Vector((0.0, 0.0, 0.26)), black)
-    # black velvet card lying on the stone in front of the product (out of frame):
-    # the polished bar mirrors the table, the card draws a dark band with a crisp
-    # edge into that reflection - classic jewellery "black line" technique.
+    # black velvet card and a white card lying on the stone in front of the product
+    # (out of frame): the crowned bar mirrors the table, the cards draw a
+    # black / white break with crisp edges into that reflection.
     yaw = CFG['yaw']
     em = Vector((-math.sin(yaw), math.cos(yaw), 0.0)); et = Vector((math.cos(yaw), math.sin(yaw), 0.0))
-    c = em * 0.265 + et * 0.035
+    c = em * 0.265 + et * 0.045
     plane_obj('TableCard_Black', (c.x, c.y, 0.0012), et * 0.075, em * 0.07, black)
+    c = em * 0.275 - et * 0.115
+    plane_obj('TableCard_White', (c.x, c.y, 0.0012), et * 0.07, em * 0.08, white)
     steel = mat_simple('Stand_Steel', (0.35, 0.35, 0.36), 0.35, 1.0)
     box('Stand_Bounce', (0.50, -0.14, -0.75), (0.52, -0.12, 0.45), steel)
     box('Stand_Flag', (0.60, -0.78, -0.75), (0.62, -0.76, 0.52), steel)
-    # frames around the silk and the strip (seen in reflections as hard dark borders)
     return so
 
 
@@ -792,7 +804,7 @@ def build_cameras(W):
 def build_caustics(objs):
     path = os.path.join(TEX, 'caustic_sun.exr')
     import caustics as CA
-    metal = [objs[k] for k in ('Plate', 'Bezel', 'KeeperA', 'KeeperB')]
+    metal = [objs[k] for k in ('Plate', 'Saddle', 'Bezel', 'KeeperA', 'KeeperB')]
     E = CA.bake(metal, list(objs.values()), CFG['sun_dir'], half=0.075, res=3000)
     res = E.shape[0]
     img = bpy.data.images.new('caustic_sun', res, res, alpha=False, float_buffer=True)
@@ -880,7 +892,7 @@ def build_dust(objs):
         t /= np.linalg.norm(t)
         return t, np.cross(n, t)
 
-    for name, nf, nsp in (('Strap', CFG['dust_sil_fibres'], CFG['dust_sil_specks']), ('Bar', 5, 40)):
+    for name, nf, nsp in (('StrapR', CFG['dust_sil_fibres'], CFG['dust_sil_specks']), ('StrapL', CFG['dust_sil_fibres'], CFG['dust_sil_specks'])):
         pts, nrm = surface_points(objs[name], nf, 1.0)
         for p, n in zip(pts, nrm):
             t, bd = tangent(n)
@@ -888,11 +900,11 @@ def build_dust(objs):
         pts, nrm = surface_points(objs[name], nsp, 1.0)
         for p, n in zip(pts, nrm):
             add_speck(p, n, rng.uniform(8e-6, 2.6e-5))
-    for name, nsp in (('Plate', 60), ('Bezel', 22), ('KeeperA', 9), ('KeeperB', 9), ('Pearl', 8)):
+    for name, nsp in (('Plate', 130), ('Bezel', 40), ('KeeperA', 16), ('KeeperB', 16), ('Pearl', 12)):
         pts, nrm = surface_points(objs[name], nsp, 1.5)
         for p, n in zip(pts, nrm):
             add_speck(p, n, rng.uniform(6e-6, 1.6e-5))
-    pts, nrm = surface_points(objs['Plate'], 4, 2.0)
+    pts, nrm = surface_points(objs['Plate'], 9, 1.0)
     for p, n in zip(pts, nrm):
         t, bd = tangent(n)
         add_fibre(p, t, bd, n, rng.uniform(0.0003, 0.0008), 4e-6, 0.3)
@@ -922,6 +934,32 @@ def build_dust(objs):
     return ob
 
 
+def build_compositor():
+    """Lens glare on scene-referred data: only the genuinely blown speculars
+    (many stops over white) bloom a little, before the view transform."""
+    sc = bpy.context.scene
+    ng = bpy.data.node_groups.new('LensGlare', 'CompositorNodeTree')
+    ng.interface.new_socket('Image', in_out='OUTPUT', socket_type='NodeSocketColor')
+    rl = ng.nodes.new('CompositorNodeRLayers')
+    gl = ng.nodes.new('CompositorNodeGlare')
+    out = ng.nodes.new('NodeGroupOutput')
+    gl.inputs['Type'].default_value = 'Bloom'
+    gl.inputs['Quality'].default_value = 'High'
+    gl.inputs['Threshold'].default_value = 6.0
+    gl.inputs['Smoothness'].default_value = 0.2
+    gl.inputs['Clamp'].default_value = True
+    gl.inputs['Maximum'].default_value = 80.0
+    gl.inputs['Strength'].default_value = 0.35
+    gl.inputs['Saturation'].default_value = 0.9
+    gl.inputs['Size'].default_value = 0.35
+    ng.links.new(rl.outputs['Image'], gl.inputs['Image'])
+    ng.links.new(gl.outputs['Image'], out.inputs[0])
+    sc.compositing_node_group = ng
+    sc.render.use_compositing = True
+    sc.render.compositor_device = 'CPU'            # headless render nodes have no GPU
+    sc.render.compositor_precision = 'FULL'
+
+
 # ============================================================ render settings
 def setup_render():
     sc = bpy.context.scene
@@ -942,8 +980,8 @@ def setup_render():
     c.denoiser = 'OPENIMAGEDENOISE'
     c.denoising_input_passes = 'RGB_ALBEDO_NORMAL'
     c.denoising_prefilter = 'ACCURATE'
-    c.max_bounces = 5
-    c.diffuse_bounces = 2
+    c.max_bounces = 6
+    c.diffuse_bounces = 3
     c.glossy_bounces = 4
     c.transmission_bounces = 2
     c.transparent_max_bounces = 8
@@ -964,7 +1002,7 @@ def setup_render():
         sc.view_settings.look = 'AgX - High Contrast'
     except Exception:
         pass
-    sc.view_settings.exposure = -0.8
+    sc.view_settings.exposure = -0.95
     sc.display_settings.display_device = 'sRGB'
     sc.render.image_settings.file_format = 'PNG'
     sc.render.image_settings.color_mode = 'RGB'
@@ -988,6 +1026,7 @@ def main(out_path):
     build_world()
     build_cameras(W)
     setup_render()
+    build_compositor()
     for im in bpy.data.images:
         if im.filepath:
             im.filepath = bpy.path.relpath(im.filepath, start=os.path.dirname(out_path))
