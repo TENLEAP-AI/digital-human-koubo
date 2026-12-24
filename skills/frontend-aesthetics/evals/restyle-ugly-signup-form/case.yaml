@@ -1,0 +1,10 @@
+schema_version: "1.1"
+name: restyle-ugly-signup-form
+expected_outcome: |
+  signup.html keeps every field, option and sentence of signup-before.html but fixes the
+  visual problems: spacing on one scale, one primary button with the other two actions
+  demoted, labels readable, text contrast at WCAG AA, visible focus styles, no horizontal
+  overflow at phone width, the gradient background / emoji / heavy shadow and border /
+  scale-on-hover removed or toned down. The response names what was changed and why.
+context:
+  scaffold_script: place-files.sh

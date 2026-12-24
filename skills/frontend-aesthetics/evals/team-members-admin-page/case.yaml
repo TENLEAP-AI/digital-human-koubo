@@ -1,0 +1,8 @@
+schema_version: "1.1"
+name: team-members-admin-page
+expected_outcome: |
+  A single members.html that opens directly and reads as a designed, dense admin page:
+  one consistent spacing scale, 4-6 font sizes, neutral palette with one brand colour,
+  exactly one primary button in the page header, right-aligned or non-wrapping table
+  columns, visible keyboard focus, WCAG AA text contrast, no horizontal overflow at
+  375px, and realistic sample data. The response says the page was rendered and checked.

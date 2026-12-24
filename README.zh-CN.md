@@ -308,6 +308,8 @@ skills/
       reference/                  launch-169 · tutorial-169 · multihost-169
     assets/                       风格预览图 · 包装图鉴 · 数字人参考图
   finance-explainer/              风格 A 引擎（episode.json 拍表、检索工具）
+  frontend-aesthetics/            前端界面审美（与视频流程无关，写网页 / 后台界面时用）：六套设计规范提炼的刻度
+                                  + tokens.css + 渲染审查脚本 ui_audit.cjs
 docs/                             README 用的图片、GIF 预览、封面帧
 ```
 

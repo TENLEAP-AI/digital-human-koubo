@@ -1,0 +1,9 @@
+schema_version: "1.1"
+name: product-landing-page
+expected_outcome: |
+  A single landing.html with hero, three selling points, three pricing tiers, four FAQs
+  and a footer, that works at phone width. It reads as designed rather than generated:
+  one clear primary call to action per section, generous and consistent spacing, restrained
+  colour (no purple-blue gradient hero, no emoji used as icons, no gradient text), one
+  pricing tier visually recommended, WCAG AA text contrast, touch targets of 44px or more
+  at phone width. The response says the page was rendered and checked.

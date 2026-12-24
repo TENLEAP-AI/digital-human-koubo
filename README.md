@@ -308,6 +308,8 @@ skills/
       reference/                  launch-169 · tutorial-169 · multihost-169
     assets/                       style previews · packaging gallery · avatar reference
   finance-explainer/              Style A engine (episode.json beat sheet, research helpers)
+  frontend-aesthetics/            Front-end UI aesthetics (separate from the video pipeline; for web / admin UI work):
+                                  a scale distilled from six design systems + tokens.css + ui_audit.cjs
 docs/                             README images, GIF previews, posters
 ```
 
