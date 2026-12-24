@@ -1,0 +1,19 @@
+{
+  "_note": "Weights, gate and tier thresholds are starting points assembled from published heuristics. None has been validated against outcomes. Edit freely; every score run records the numbers it used.",
+  "dimensions": ["demand", "monetization", "competition_gap", "feasibility", "reachability", "timing"],
+  "mandatory": ["demand", "monetization"],
+  "gate": {"min_authors": 5, "alt_min_sources": 2, "alt_min_evidence": 6},
+  "floor": 25,
+  "tiers": [[75, "pursue"], [55, "test"], [35, "watch"], [0, "drop"]],
+  "directions": {
+    "default":            {"zh": "通用",             "weights": {"demand": 0.25, "monetization": 0.20, "competition_gap": 0.15, "feasibility": 0.15, "reachability": 0.15, "timing": 0.10}},
+    "ai_saas":            {"zh": "AI SaaS（月订阅）",   "weights": {"demand": 0.25, "monetization": 0.25, "competition_gap": 0.20, "feasibility": 0.10, "reachability": 0.10, "timing": 0.10}},
+    "chrome_extension":   {"zh": "Chrome 浏览器插件",  "weights": {"demand": 0.25, "monetization": 0.15, "competition_gap": 0.10, "feasibility": 0.20, "reachability": 0.20, "timing": 0.10}},
+    "oss_commercial":     {"zh": "开源项目商业化",     "weights": {"demand": 0.30, "monetization": 0.20, "competition_gap": 0.10, "feasibility": 0.15, "reachability": 0.15, "timing": 0.10}},
+    "tool_site":          {"zh": "海外工具网站",       "weights": {"demand": 0.25, "monetization": 0.15, "competition_gap": 0.10, "feasibility": 0.20, "reachability": 0.20, "timing": 0.10}},
+    "agent_skill":        {"zh": "AI Agent / Skill", "weights": {"demand": 0.25, "monetization": 0.15, "competition_gap": 0.15, "feasibility": 0.20, "reachability": 0.10, "timing": 0.15}},
+    "digital_product":    {"zh": "数字产品",          "weights": {"demand": 0.25, "monetization": 0.20, "competition_gap": 0.15, "feasibility": 0.20, "reachability": 0.15, "timing": 0.05}},
+    "automation_service": {"zh": "自动化服务",        "weights": {"demand": 0.25, "monetization": 0.25, "competition_gap": 0.10, "feasibility": 0.15, "reachability": 0.20, "timing": 0.05}},
+    "ecommerce":          {"zh": "跨境电商",          "weights": {"demand": 0.25, "monetization": 0.25, "competition_gap": 0.15, "feasibility": 0.10, "reachability": 0.15, "timing": 0.10}}
+  }
+}
