@@ -9,6 +9,8 @@
  *   --widths 375,768,1440   要截图 / 检查的视口宽度（默认这三档）
  *   --out <目录>            截图和 audit.json 的输出目录（默认 ./ui-audit）
  *   --selector <css>        只审查某个容器内部（默认 body）
+ *   --ignore <css>          跳过这些元素及其内部（插画、产品示意图、图表）。它们不是界面，
+ *                           不受界面刻度约束。页面里带 data-audit-ignore 的元素自动跳过
  *   --dark                  再跑一遍暗色：模拟 prefers-color-scheme: dark，并给 <html> 加
  *                           class="dark" 和 data-theme="dark"（三种常见切换方式都覆盖）
  *   --wait <毫秒>           页面加载后多等一会儿（默认 300）
@@ -53,13 +55,14 @@ function loadPlaywright() {
 function parseArgs(argv) {
   const opts = {
     target: null, widths: [375, 768, 1440], out: 'ui-audit', selector: null,
-    dark: false, wait: 300, focus: true, strict: false,
+    dark: false, wait: 300, focus: true, strict: false, ignore: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--widths') opts.widths = argv[++i].split(',').map(Number).filter(Boolean);
     else if (a === '--out') opts.out = argv[++i];
     else if (a === '--selector') opts.selector = argv[++i];
+    else if (a === '--ignore') opts.ignore = argv[++i];
     else if (a === '--dark') opts.dark = true;
     else if (a === '--wait') opts.wait = Number(argv[++i]) || 0;
     else if (a === '--no-focus') opts.focus = false;
@@ -73,7 +76,9 @@ function parseArgs(argv) {
 /* ------------------------------------------------------------------ */
 /* 在页面里执行：收集计算后的样式                                      */
 /* ------------------------------------------------------------------ */
-function collectInPage(scopeSel) {
+function collectInPage(args) {
+  const scopeSel = args && args.selector;
+  const ignoreSel = ['[data-audit-ignore]', args && args.ignore].filter(Boolean).join(',');
   const root = (scopeSel && document.querySelector(scopeSel)) || document.body;
   const vw = window.innerWidth;
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'OPTION', 'OPTGROUP',
@@ -173,11 +178,12 @@ function collectInPage(scopeSel) {
   const targets = [];
   const leftEdges = new Map();
   const btnHeights = new Map(), inputHeights = new Map();
-  let contrastChecked = 0, contrastSkipped = 0, transitionAll = 0;
+  let contrastChecked = 0, contrastSkipped = 0, transitionAll = 0, ignoredCount = 0, maxFont = 0;
 
   const els = [root, ...root.querySelectorAll('*')];
   for (const el of els) {
     if (SKIP.has(el.tagName)) continue;
+    if (el.closest(ignoreSel)) { ignoredCount++; continue; }
     const inSvg = el.namespaceURI === 'http://www.w3.org/2000/svg';
     if (inSvg && el.tagName.toLowerCase() !== 'svg') continue;
     if (el.checkVisibility && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
@@ -280,6 +286,7 @@ function collectInPage(scopeSel) {
     const size = Math.round(px(cs.fontSize) * 100) / 100;
     const weight = parseInt(cs.fontWeight, 10) || 400;
     bump(fontSizes, size, el);
+    if (size > maxFont) maxFont = size;
     bump(fontWeights, weight, el);
     bump(families, cs.fontFamily.split(',')[0].trim().replace(/^["']|["']$/g, ''), el);
     if (cs.display !== 'inline' && cs.textAlign !== 'center' && cs.textAlign !== 'right' && cs.textAlign !== 'end' && r.left >= 0 && r.left < vw) {
@@ -369,7 +376,7 @@ function collectInPage(scopeSel) {
   }
 
   return {
-    vw, docW,
+    vw, docW, ignoredCount, maxFont,
     fontSizes: dump(fontSizes), fontWeights: dump(fontWeights), families: dump(families),
     spacing: [...spacing.entries()].map(([k, v]) => ({ v: k, n: v.n, eg: v.eg })),
     radii: dump(radii), shadows: dump(shadows),
@@ -481,12 +488,14 @@ function report(d, width, focus, motion) {
   const tiny = sizes.filter((s) => s.v < 12);
   const frac = sizes.filter((s) => !Number.isInteger(s.v));
   if (tiny.length) fail('字号', `有小于 12px 的文字: ${tiny.map((s) => `${s.v}px×${s.n}`).join(' ')}`, tiny.flatMap((s) => s.eg).slice(0, 3));
-  if (sizes.length > 6) warn('字号', `用了 ${sizes.length} 种字号（一屏 4–6 种足够）: ${sizeStr}`);
+  const expressive = d.maxFont >= 40;   // 有 40px 以上的大字，按展示页放宽
+  const sizeCap = expressive ? 8 : 6;
+  if (sizes.length > sizeCap) warn('字号', `用了 ${sizes.length} 种字号（${expressive ? '展示页 8 种以内' : '一屏 4–6 种足够'}）: ${sizeStr}`);
   else ok('字号', `${sizes.length} 种: ${sizeStr}`);
   if (frac.length) warn('字号', `有非整数字号（多半是 em 相乘出来的）: ${frac.map((s) => s.v + 'px').join(' ')}`);
 
   const weights = [...d.fontWeights].sort((a, b) => a.v - b.v);
-  if (weights.length > 3) warn('字重', `用了 ${weights.length} 种字重（2–3 种足够）: ${weights.map((w) => `${w.v}×${w.n}`).join(' ')}`);
+  if (weights.length > (expressive ? 4 : 3)) warn('字重', `用了 ${weights.length} 种字重（2–3 种足够）: ${weights.map((w) => `${w.v}×${w.n}`).join(' ')}`);
   else ok('字重', weights.map((w) => `${w.v}×${w.n}`).join(' '));
   const light = weights.filter((w) => w.v < 400);
   if (light.length) warn('字重', `用了细体 ${light.map((w) => w.v).join('/')}，小字号下发虚，正文别低于 400`, light.flatMap((w) => w.eg).slice(0, 2));
@@ -609,7 +618,7 @@ async function main() {
       const shot = path.join(opts.out, `shot-${scheme === 'dark' ? 'dark-' : ''}${width}.png`);
       await page.screenshot({ path: shot, fullPage: true });
 
-      const data = await page.evaluate(collectInPage, opts.selector);
+      const data = await page.evaluate(collectInPage, { selector: opts.selector, ignore: opts.ignore });
 
       let focus = null;
       if (opts.focus && width === Math.max(...opts.widths)) {
@@ -635,7 +644,7 @@ async function main() {
 
       const rep = report(data, width, focus, motion);
       totalFails += rep.fails; totalWarns += rep.warns;
-      console.log(`\n── ${width}px${scheme === 'dark' ? ' · dark' : ''}  →  ${shot}`);
+      console.log(`\n── ${width}px${scheme === 'dark' ? ' · dark' : ''}  →  ${shot}${data.ignoredCount ? `   （跳过 ${data.ignoredCount} 个标记为插画 / 示意的元素）` : ''}`);
       console.log(rep.text);
       result.runs.push({ width, scheme, screenshot: shot, fails: rep.fails, warns: rep.warns, data, focus, motion });
       await ctx.close();
@@ -646,7 +655,8 @@ async function main() {
   const jsonPath = path.join(opts.out, 'audit.json');
   fs.writeFileSync(jsonPath, JSON.stringify(result, null, 2));
   console.log(`\n合计  ✗ ${totalFails}   ! ${totalWarns}    明细: ${jsonPath}`);
-  console.log('下一步: 打开上面的截图亲眼看一遍 —— 数字全绿不等于好看，脚本看不出层级、节奏和留白。');
+  console.log('✗ 要修。! 是提示不是考题：逐条判断，有理由就保留，别为了清零把页面削平。');
+  console.log('下一步: 打开上面的截图亲眼看一遍 —— 脚本看不出层级、重心和性格。');
   if (opts.strict && totalFails) process.exit(1);
 }
 

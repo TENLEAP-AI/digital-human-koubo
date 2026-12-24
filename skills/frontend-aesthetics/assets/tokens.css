@@ -5,8 +5,11 @@
  * 不是任何一家的原样照搬。项目里已经有 Tailwind 主题、组件库 token 或品牌规范时，
  * 用它们，不要引入这个文件。
  *
- * 用法：整份复制进项目，改 --color-primary* 这一组成品牌色（改完重新量对比度），
- * 其余尽量不动。组件里只引用语义 token（--color-text、--space-4…），不写裸值。
+ * 用法：整份复制进项目。间距、字号、圆角、动效的刻度尽量不动；颜色**必须**换：
+ *   1. --color-primary* 换成这个产品自己的品牌色（这里的蓝只是占位）；
+ *   2. 中性色往品牌色相偏一点（暖灰 / 冷灰），别留纯灰；
+ *   改完用 scripts/ui_audit.cjs 重新量对比度。
+ * 组件里只引用语义 token（--color-text、--space-4…），不写裸值。
  */
 
 :root {
@@ -32,11 +35,13 @@
   --text-xl: 24px;   --leading-xl: 32px;   /* 页面标题 */
   --text-2xl: 32px;  --leading-2xl: 40px;  /* 大标题、关键数字 */
   --text-3xl: 40px;  --leading-3xl: 48px;  /* 展示页 */
-  --text-4xl: 56px;  --leading-4xl: 64px;  /* 营销首屏 */
+  --text-4xl: 56px;  --leading-4xl: 60px;  /* 营销首屏主标题（配 --weight-bold、字距 -0.02em） */
+  --text-5xl: 72px;  --leading-5xl: 76px;  /* 桌面宽屏的首屏主标题 */
 
   --weight-regular: 400;   /* 正文 */
   --weight-medium: 500;    /* 按钮、标签、表头、小标题 */
   --weight-semibold: 600;  /* 标题 */
+  --weight-bold: 800;      /* 只给展示页的主标题和巨大的关键数字 */
 
   --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue",
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
