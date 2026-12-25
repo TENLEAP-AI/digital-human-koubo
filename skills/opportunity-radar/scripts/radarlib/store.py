@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS score_runs (
   run_id TEXT, opp_id TEXT, scored_at TEXT, status TEXT, final REAL, tier TEXT, confidence TEXT,
   detail TEXT, PRIMARY KEY (run_id, opp_id)
 );
+CREATE TABLE IF NOT EXISTS stage_log (
+  opp_id TEXT, at TEXT, stage TEXT, note TEXT, revenue REAL, currency TEXT, score_at REAL
+);
 CREATE TABLE IF NOT EXISTS oss_candidates (
   opp_id TEXT, full_name TEXT, data TEXT, checked_at TEXT, PRIMARY KEY (opp_id, full_name)
 );
@@ -69,8 +72,10 @@ class Store:
         self.db.executescript(SCHEMA)
 
     def close(self):
-        self.db.commit()
-        self.db.close()
+        if self.db is not None:
+            self.db.commit()
+            self.db.close()
+            self.db = None
 
     # ------------------------------------------------------------ evidence
 
@@ -206,6 +211,27 @@ class Store:
     def oss(self, opp_id):
         rows = self.db.execute("SELECT data FROM oss_candidates WHERE opp_id=?", (opp_id,))
         return sorted((json.loads(r["data"]) for r in rows), key=lambda c: -c.get("stars", 0))
+
+    # ------------------------------------------------------------ pipeline stage and revenue
+
+    def log_stage(self, opp_id, stage, note="", revenue=None, currency=None):
+        """Record a stage change and/or revenue. The score at that moment is kept for later calibration."""
+        hist = self.score_history(opp_id, 1)
+        self.db.execute("INSERT INTO stage_log VALUES (?,?,?,?,?,?,?)",
+                        (opp_id, now(), stage, note, revenue, currency, hist[0].get("final") if hist else None))
+        self.db.commit()
+
+    def pipeline(self, opp_id):
+        rows = [dict(r) for r in self.db.execute(
+            "SELECT * FROM stage_log WHERE opp_id=? ORDER BY rowid", (opp_id,))]
+        revenue = {}
+        for r in rows:
+            if r["revenue"]:
+                revenue[r["currency"]] = round(revenue.get(r["currency"], 0) + r["revenue"], 2)
+        building = next((r for r in rows if r["stage"] == "building"), None)
+        return {"stage": rows[-1]["stage"] if rows else "discovered", "since": rows[-1]["at"] if rows else None,
+                "revenue": revenue, "score_when_building_started": building["score_at"] if building else None,
+                "log": rows}
 
     def stats(self):
         q = lambda s: self.db.execute(s).fetchall()

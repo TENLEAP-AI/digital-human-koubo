@@ -25,7 +25,8 @@ def out(obj, code=0):
 
 
 def open_store(args):
-    return Store(args.home)
+    args.store = Store(args.home)  # main() closes it, including on early error returns
+    return args.store
 
 
 def signal_ids(arg):
@@ -251,6 +252,51 @@ def cmd_leaderboard(args):
     return out({"leaderboard": os.path.abspath(path), "cards": n})
 
 
+def cmd_brief(args):
+    store = open_store(args)
+    if not store.opportunities(args.opp):
+        return out({"error": f"no opportunity '{args.opp}'"}, 1)
+    hist = store.score_history(args.opp, 1)
+    status = hist[0]["status"] if hist else "UNSCORED"
+    if status != "SCORED" and not args.force:
+        return out({"error": f"'{args.opp}' is {status}; score it first, or pass --force for a reference-only brief"}, 1)
+    path = report.write_brief(store, scoring.load_profiles(), args.opp, args.out or args.home)
+    store.close()
+    return out({"brief": os.path.abspath(path), "tier": hist[0].get("tier") if hist else None,
+                "next": "Fill every (待填) section, then show the brief to the user before writing code."})
+
+
+def cmd_stage(args):
+    store = open_store(args)
+    if not store.opportunities(args.opp):
+        return out({"error": f"no opportunity '{args.opp}'"}, 1)
+    if args.stage:
+        if args.revenue is not None and args.revenue <= 0:
+            return out({"error": "--revenue must be a positive amount actually received"}, 1)
+        store.log_stage(args.opp, args.stage, args.note or "", args.revenue,
+                        args.currency if args.revenue is not None else None)
+    res = {"opp_id": args.opp} | store.pipeline(args.opp)
+    store.close()
+    return out(res)
+
+
+def cmd_outcomes(args):
+    """Score at the time building started next to what happened since: the data for checking the rubric."""
+    store = open_store(args)
+    rows = []
+    for o in store.opportunities():
+        pipe = store.pipeline(o["id"])
+        if pipe["stage"] == "discovered":
+            continue
+        hist = store.score_history(o["id"], 1)
+        rows.append({"id": o["id"], "direction": o["direction"], "stage": pipe["stage"],
+                     "score_when_building_started": pipe["score_when_building_started"],
+                     "latest_score": hist[0].get("final") if hist else None, "revenue": pipe["revenue"]})
+    store.close()
+    return out({"count": len(rows), "outcomes": rows,
+                "note": "With few rows this shows nothing about whether scores predict revenue; keep recording."})
+
+
 def cmd_stats(args):
     store = open_store(args)
     s = store.stats()
@@ -331,6 +377,21 @@ def main(argv=None):
     lb.add_argument("--out", help="output directory, default the data directory")
     lb.set_defaults(fn=cmd_leaderboard)
 
+    b = sub.add_parser("brief", help="write a build brief for one opportunity")
+    b.add_argument("opp")
+    b.add_argument("--force", action="store_true", help="allow a brief for an unscored opportunity")
+    b.add_argument("--out", help="output directory, default the data directory")
+    b.set_defaults(fn=cmd_brief)
+
+    st = sub.add_parser("stage", help="show or record where an opportunity is: building, launched, earning...")
+    st.add_argument("opp")
+    st.add_argument("stage", nargs="?", choices=report.STAGES)
+    st.add_argument("--note")
+    st.add_argument("--revenue", type=float, help="money actually received since the last entry")
+    st.add_argument("--currency", default="USD")
+    st.set_defaults(fn=cmd_stage)
+
+    sub.add_parser("outcomes", help="scores next to real results, for checking the rubric").set_defaults(fn=cmd_outcomes)
     sub.add_parser("stats", help="counts in the store").set_defaults(fn=cmd_stats)
     sub.add_parser("signals", help="list the demand-phrase families").set_defaults(fn=cmd_signals)
     k = sub.add_parser("classify", help="show which signals a piece of text triggers")
@@ -345,6 +406,9 @@ def main(argv=None):
         return args.fn(args)
     except ValueError as e:
         return out({"error": str(e)}, 1)
+    finally:
+        if getattr(args, "store", None):
+            args.store.close()
 
 
 if __name__ == "__main__":

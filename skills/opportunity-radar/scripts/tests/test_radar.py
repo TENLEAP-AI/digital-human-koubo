@@ -248,7 +248,7 @@ class StoreAndGates(unittest.TestCase):
         board = read(path)
         self.assertEqual(n, 2)
         self.assertIn("| 1 | [Stripe 对账](opportunities/stripe-payout-reconciliation.md) | AI SaaS（月订阅） | 75.0 | -5.0 "
-                      "| 推进 | 低 | 6 / hn | 已查 1 个候选，未选定 |", board)
+                      "| 推进 | 低 | 6 / hn | 已查 1 个候选，未选定 | 已发现 |", board)
         self.assertIn("观察名单", board)
         self.assertIn("证据不足", board)
         card = read(os.path.join(self.tmp.name, "opportunities", opp["id"] + ".md"))
@@ -341,6 +341,32 @@ class CommandLine(unittest.TestCase):
         self.assertIn("[x/recon](https://github.com/x/recon) · MIT · 420★ · 活跃", read(res["leaderboard"]))
         self.assertEqual(self.run_cli("opps", "list")[1]["opportunities"][0]["last_final"], 70.0)
         self.assertEqual(self.run_cli("stats")[1]["opportunities"], 1)
+
+        code, res = self.run_cli("brief", "stripe-recon")
+        text = read(res["brief"])
+        for needle in ("# 开发简报：Stripe 对账", "tired of manually exporting CSVs", "[x/recon](https://github.com/x/recon)",
+                       "能否闭源商用：可以", "（待填"):
+            self.assertIn(needle, text)
+        self.assertEqual(self.run_cli("stage", "stripe-recon")[1]["stage"], "discovered")
+        self.run_cli("stage", "stripe-recon", "building", "--note", "开始做")
+        self.run_cli("stage", "stripe-recon", "earning", "--revenue", "120.5", "--note", "12 月")
+        code, res = self.run_cli("stage", "stripe-recon", "earning", "--revenue", "30")
+        self.assertEqual((res["stage"], res["revenue"], res["score_when_building_started"]),
+                         ("earning", {"USD": 150.5}, 70.0))
+        self.assertEqual(self.run_cli("stage", "stripe-recon", "earning", "--revenue", "-5")[0], 1)
+        self.assertEqual(self.run_cli("outcomes")[1]["outcomes"][0]["revenue"], {"USD": 150.5})
+        self.run_cli("leaderboard")
+        self.assertIn("| 有收入 · 累计 150.5 USD |", read(os.path.join(self.home, "leaderboard.md")))
+
+    def test_brief_needs_a_score_unless_forced(self):
+        store = Store(self.home)
+        store.upsert_opportunity({"id": "x", "title": "t", "direction": "default", "problem": "p", "audience": "a"}, [])
+        store.close()
+        self.assertEqual(self.run_cli("brief", "x")[0], 1)
+        code, res = self.run_cli("brief", "x", "--force")
+        self.assertEqual(code, 0)
+        self.assertIn("还没有通过打分", read(res["brief"]))
+        self.assertEqual(self.run_cli("brief", "missing")[0], 1)
 
     def test_all_jobs_failing_is_an_error_exit(self):
         def boom(*a, **k):

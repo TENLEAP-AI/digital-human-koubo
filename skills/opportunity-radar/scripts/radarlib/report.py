@@ -19,6 +19,16 @@ def _delta(history):
 
 
 CONF_ZH = {"high": "高", "medium": "中", "low": "低"}
+STAGES = ["discovered", "validating", "building", "launched", "earning", "dropped"]
+STAGE_ZH = {"discovered": "已发现", "validating": "验证中", "building": "开发中", "launched": "已上架",
+            "earning": "有收入", "dropped": "已放弃"}
+
+
+def _stage(pipe):
+    money = "、".join(f"{v:g} {k}" for k, v in pipe["revenue"].items())
+    return STAGE_ZH[pipe["stage"]] + (f" · 累计 {money}" if money else "")
+
+
 USE_ZH = {"permissive": "可以", "weak_copyleft": "可以", "copyleft": "有条件", "network_copyleft": "有条件",
           "restricted": "不可以", "none": "不可以", "unknown": "待核"}
 ACTIVITY_ZH = {"active": "活跃", "slowing": "放缓", "stale": "停更", "archived": "已归档", "unknown": "未知"}
@@ -52,14 +62,15 @@ def build(store, profiles):
     lines = ["# 商业机会排行榜", "",
              "分数由代理逐维度判断、脚本按固定公式汇总。权重和阈值未经回测验证，分数用于排序和取舍，不代表成功概率。", ""]
     if ranked:
-        lines += ["| # | 机会 | 方向 | 分数 | 变化 | 结论 | 置信度 | 作者数 / 来源 | 最接近的开源项目 |",
-                  "|---|---|---|---|---|---|---|---|---|"]
+        lines += ["| # | 机会 | 方向 | 分数 | 变化 | 结论 | 置信度 | 作者数 / 来源 | 最接近的开源项目 | 阶段 |",
+                  "|---|---|---|---|---|---|---|---|---|---|"]
         for i, (opp, s, hist) in enumerate(ranked, 1):
             st = s["stats"]
             lines.append("| " + " | ".join(_cell(x) for x in (
                 i, f"[{opp['title']}](opportunities/{opp['id']}.md)", zh(opp["direction"]), s["final"],
                 _delta(hist), TIER_ZH[s["tier"]], CONF_ZH[s["confidence"]],
-                f"{st['authors']} / {', '.join(st['sources'])}", _closest_oss(opp, store.oss(opp["id"])))) + " |")
+                f"{st['authors']} / {', '.join(st['sources'])}", _closest_oss(opp, store.oss(opp["id"])),
+                _stage(store.pipeline(opp["id"])))) + " |")
     else:
         lines.append("还没有通过证据门槛并完成打分的机会。")
     if parked:
@@ -127,6 +138,63 @@ def card(opp, s, hist, evidence, oss_cands, zh):
     else:
         L.append("还没有做开源核查（`radar.py oss-check`）。")
     return "\n".join(L) + "\n"
+
+
+def brief(opp, s, evidence, oss_cands, pipe, zh):
+    """Build brief: the facts are filled in from the store; the plan sections are left for the agent."""
+    L = [f"# 开发简报：{opp['title']}", "",
+         f"- **机会 ID**：`{opp['id']}`　**方向**：{zh(opp['direction'])}　**阶段**：{_stage(pipe)}"]
+    if s.get("status") == "SCORED":
+        L.append(f"- **当前分数**：{s['final']}（{TIER_ZH[s['tier']]}，置信度{CONF_ZH[s['confidence']]}）")
+        if s["tier"] in ("watch", "drop"):
+            L.append(f"- **注意**：这个机会的结论是「{TIER_ZH[s['tier']]}」，按规则不应直接开发；"
+                     "如果用户坚持要做，先完成下面的验证动作。")
+    else:
+        L.append(f"- **注意**：这个机会还没有通过打分（{STATUS_ZH.get(s.get('status'), '未打分')}），简报只供参考。")
+    L += ["", "## 要解决的问题", "", opp.get("problem", ""), "", f"**谁有这个问题**：{opp.get('audience', '')}",
+          "", "## 用户原话", ""]
+    for e in evidence[:6]:
+        L.append(f"- 「{' '.join((e.get('quote') or '').split())}」 — {e['source']} · "
+                 f"{(e.get('created_at') or '')[:10]} · [原文]({e['url']})")
+    mon = opp.get("monetization") or {}
+    L += ["", "## 收费依据", "", f"- 收费方式：{mon.get('model') or '未定'}",
+          f"- 价格锚点：{mon.get('price_anchor') or '证据里没有出现价格'}"]
+    for x in opp.get("existing_solutions") or []:
+        L.append(f"- 现有方案 {x.get('name')}：定价 {x.get('pricing') or '未查'}；用户的不满：{x.get('complaint') or '—'}")
+    L += ["", "## 可用的开源基础", ""]
+    pick = next((c for c in oss_cands if c["full_name"] == opp.get("closest_oss")), None)
+    if pick:
+        L += [f"- [{pick['full_name']}]({pick['url']}) · {pick.get('license') or '无许可证'} · {pick['stars']}★ · "
+              f"{ACTIVITY_ZH[pick['activity']]}", f"- 能否闭源商用：{USE_ZH[pick['license_class']]}。{pick['notes'][0]}"]
+    else:
+        L.append("- 还没有选定可用的开源项目。" + ("" if oss_cands else "先运行 `radar.py oss-check`。"))
+    L += ["", "## 已知风险", "", opp.get("counter_evidence") or "还没有写反证。"]
+    L += [f"- 未通过的淘汰检查：{k['name']}（{k.get('note', '')}）"
+          for k in opp.get("kill_checks") or [] if k["verdict"] == "fail"]
+    L += ["", "## 由代理补全（每一项都要写，写不出来说明还不该动手）", "",
+          "### 最小可收费版本", "", "- 一个核心动作：（待填，用户做完这一步就得到价值）",
+          "- 一个收费点：（待填，在哪一步收钱、收多少、依据是上面哪条证据）",
+          "- 明确不做：（待填，至少三项）", "- 技术方案：（待填，基于哪个开源项目或从零写；依赖哪些外部接口）", "",
+          "### 上架前的验证动作", "", "- 做什么：（待填，两周内、不超过 100 美元）",
+          "- 通过标准：（待填，例如多少人留下邮箱或付订金）", "- 不通过怎么办：（待填）", "",
+          "### 销售渠道与上架清单", "", "- 渠道：（待填，按 references/build-and-sell.md 里该方向的建议选一到两个）",
+          "- 需要用户本人完成的事：（待填，开发者账号、收款账号、域名等）",
+          "- 上架文案和页面：（待填，由代理起草，用户确认后才发布）", "",
+          "### 放弃标准", "", "- （待填，上架后多久、收入低于多少就停）"]
+    return "\n".join(L) + "\n"
+
+
+def write_brief(store, profiles, opp_id, out_dir):
+    opp = store.opportunities(opp_id)[0]
+    hist = store.score_history(opp_id, 1)
+    zh = lambda d: profiles["directions"][d]["zh"]
+    text = brief(opp, hist[0] if hist else {}, store.opportunity_evidence(opp_id), store.oss(opp_id),
+                 store.pipeline(opp_id), zh)
+    os.makedirs(os.path.join(out_dir, "briefs"), exist_ok=True)
+    path = os.path.join(out_dir, "briefs", f"{opp_id}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
 
 
 def write(store, profiles, out_dir):
