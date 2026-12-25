@@ -55,6 +55,12 @@ class Signals(unittest.TestCase):
             ids = [m["id"] for m in signals.classify(text)]
             self.assertIn(sid, ids, f"{text!r} -> {ids}")
 
+    def test_free_alternative_is_not_counted_twice(self):
+        ids = [m["id"] for m in signals.classify("Is there an open source alternative to Zendesk?")]
+        self.assertEqual(ids, ["free_alternative"])
+        both = signals.classify("Looking for an alternative to Jira. " + "x" * 80 + " Any free alternative to Slack too?")
+        self.assertEqual(sorted(m["id"] for m in both), ["alternative", "free_alternative"])
+
     def test_neutral_text_has_no_signal(self):
         self.assertEqual(signals.classify("We shipped version 2.3 yesterday and the docs are updated."), [])
 
@@ -357,6 +363,63 @@ class CommandLine(unittest.TestCase):
         self.assertEqual(self.run_cli("outcomes")[1]["outcomes"][0]["revenue"], {"USD": 150.5})
         self.run_cli("leaderboard")
         self.assertIn("| 有收入 · 累计 150.5 USD |", read(os.path.join(self.home, "leaderboard.md")))
+
+    def test_scan_gives_up_on_a_dead_source_and_topics_summarise(self):
+        saved = (sources.se_latest, sources.reddit_search, sources.hn_search)
+        down = {"n": 0}
+
+        def dead(*a, **k):
+            down["n"] += 1
+            raise SourceError("reddit", "u", 500, "Technical difficulties")
+        se_items = [{"question_id": i, "title": f"Free alternative to Zendesk for a team of {i}", "body": "<p>x</p>",
+                     "link": f"https://softwarerecs.stackexchange.com/q/{i}", "owner": {"display_name": f"u{i}"},
+                     "creation_date": 1798000000, "score": 1, "tags": ["helpdesk", "gratis"]} for i in (1, 2, 3)]
+        sources.se_latest = lambda site, limit: sources.parse_se({"items": se_items}, site, "latest")
+        sources.reddit_search = dead
+        sources.hn_search = lambda q, kind, since, limit: []
+        try:
+            code, res = self.run_cli("scan", "--only", "hn,se,reddit")
+        finally:
+            sources.se_latest, sources.reddit_search, sources.hn_search = saved
+        self.assertEqual((code, res["new_by_source"]["se"], down["n"]), (0, 3, radar.GIVE_UP_AFTER))
+        self.assertEqual(res["skipped_after_repeated_failures"]["reddit"], 6 * 8 - radar.GIVE_UP_AFTER)
+        self.assertEqual(self.run_cli("scan", "--only", "nope")[0], 1)
+        code, res = self.run_cli("topics")
+        self.assertEqual(res["products_people_want_to_replace"][0], {"name": "Zendesk", "authors": 3})
+        self.assertIn({"name": "helpdesk", "authors": 3}, res["question_tags"])
+        self.assertIn("zendesk", [x["name"] for x in res["frequent_words"]])
+
+    def test_add_checks_rows_and_card_marks_them(self):
+        path = os.path.join(self.tmp.name, "found.json")
+        dump({"evidence": [
+            {"platform": "reddit", "url": "https://www.reddit.com/r/SaaS/comments/abc/x/", "author": "u1",
+             "created_at": "2026-12-01", "text": "I would pay for a tool that reconciles Stripe payouts."},
+            {"platform": "g2", "url": "ftp://x", "text": "I would pay for a tool that does this for me."},
+            {"platform": "G2 Reviews", "url": "https://g2.com/x", "text": "I would pay for a tool that does this."},
+            {"platform": "g2", "url": "https://g2.com/y", "text": "too short"}]}, path)
+        code, res = self.run_cli("add", path, "--topic", "stripe")
+        self.assertEqual((code, res["new"], [r["index"] for r in res["rejected"]]), (0, 1, [1, 2, 3]))
+        self.assertEqual(self.run_cli("add", path)[1]["duplicates"], 1)
+        code, ev = self.run_cli("evidence", "--source", "reddit")
+        self.assertEqual((ev["count"], ev["evidence"][0]["signals"]), (1, ["would_pay"]))
+        dump({"opportunities": [{"id": "m", "title": "t", "direction": "default", "problem": "p", "audience": "a",
+                                       "evidence": [{"id": ev["evidence"][0]["id"], "quote": "I would pay for a tool"}]}]}, path)
+        self.assertTrue(self.run_cli("opps", "upsert", path)[1]["results"][0]["stored"])
+        self.run_cli("score")
+        self.run_cli("leaderboard")
+        self.assertIn("reddit（代理录入，脚本未抓取原页）", read(os.path.join(self.home, "opportunities", "m.md")))
+
+    def test_web_queries_and_charts(self):
+        code, res = self.run_cli("web-queries", "--platforms", "reddit,g2", "--signals", "would_pay", "--topic", "crm")
+        self.assertEqual([q["query"] for q in res["queries"]],
+                         ['site:reddit.com "I would pay for" crm', 'site:g2.com "I would pay for" crm'])
+        self.assertEqual(self.run_cli("web-queries", "--platforms", "myspace")[0], 1)
+        feed = {"feed": {"entry": {"id": {"attributes": {"im:id": "42"}}, "im:name": {"label": "Invoicer"},
+                                   "im:price": {"label": "$4.99"}, "category": {"attributes": {"label": "Business"}}}}}
+        self.assertEqual(sources.parse_app_chart(feed),
+                         [{"app_id": "42", "name": "Invoicer", "price": "$4.99", "genre": "Business"}])
+        with self.assertRaises(ValueError):
+            sources.appstore_chart("grossing", "nope")
 
     def test_brief_needs_a_score_unless_forced(self):
         store = Store(self.home)

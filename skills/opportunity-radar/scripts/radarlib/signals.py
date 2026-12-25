@@ -129,6 +129,10 @@ def classify(text):
                 out.append({"id": sig["id"], "cat": sig["cat"], "weight": sig["weight"],
                             "match": " ".join(text[lo:hi].split()), "pos": m.start()})
                 break
+    # "free alternative to X" also contains "alternative to X"; count that sentence once.
+    free = next((m for m in out if m["id"] == "free_alternative"), None)
+    if free:
+        out = [m for m in out if not (m["id"] == "alternative" and abs(m["pos"] - free["pos"]) <= 40)]
     return out
 
 

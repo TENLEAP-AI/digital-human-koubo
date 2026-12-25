@@ -81,6 +81,18 @@ def hn_search(query, kind="comment", since_days=90, limit=50):
     return parse_hn(payload, query)
 
 
+def hn_top(kind="show_hn", days=30, min_points=100, limit=20):
+    """Most-upvoted recent stories of one kind. Show HN = launches; this is a trend list, not evidence."""
+    payload = get_json("https://hn.algolia.com/api/v1/search", {
+        "tags": kind, "hitsPerPage": max(1, min(limit, 100)),
+        "numericFilters": f"created_at_i>{since_ts(days)},points>{min_points}"}, source="hn")
+    hits = [{"title": h.get("title") or "", "points": h.get("points") or 0, "comments": h.get("num_comments") or 0,
+             "created_at": (h.get("created_at") or "")[:10], "url": h.get("url") or "",
+             "discussion": f"https://news.ycombinator.com/item?id={h.get('objectID')}"}
+            for h in payload.get("hits", []) if h.get("objectID")]
+    return sorted(hits, key=lambda h: -h["points"])
+
+
 # ---------------------------------------------------------------- Stack Exchange API 2.3
 
 SE_DEFAULT_SITES = ("softwarerecs", "stackoverflow", "superuser", "webapps")
@@ -119,6 +131,19 @@ def se_search(query, site="softwarerecs", since_days=365, limit=30):
     if payload.get("backoff"):
         time.sleep(min(int(payload["backoff"]), 30))
     return parse_se(payload, site, query)
+
+
+def se_latest(site="softwarerecs", limit=50):
+    """Newest questions on a site, no keyword. On softwarerecs every question is a request for software."""
+    params = {"order": "desc", "sort": "creation", "site": site, "filter": "withbody",
+              "pagesize": max(1, min(limit, 100))}
+    key = os.environ.get("STACKEXCHANGE_KEY")
+    if key:
+        params["key"] = key
+    payload = get_json("https://api.stackexchange.com/2.3/questions", params, source="stackexchange")
+    if payload.get("error_id"):
+        raise SourceError("stackexchange", site, payload.get("error_id"), str(payload.get("error_message")))
+    return parse_se(payload, site, "latest")
 
 
 # ---------------------------------------------------------------- Reddit via Arctic Shift archive
@@ -196,6 +221,33 @@ def appstore_search(term, country="us", limit=10):
     payload = get_json("https://itunes.apple.com/search", {
         "term": term, "entity": "software", "country": country, "limit": max(1, min(limit, 50))}, source="appstore")
     return parse_app_search(payload)
+
+
+APP_CHARTS = {"grossing": "topgrossingapplications", "paid": "toppaidapplications", "free": "topfreeapplications"}
+APP_GENRES = {"business": 6000, "productivity": 6007, "finance": 6015, "utilities": 6002, "photo-video": 6008,
+              "health-fitness": 6013, "education": 6017, "lifestyle": 6012, "shopping": 6024, "travel": 6003}
+
+
+def parse_app_chart(payload):
+    entries = (payload.get("feed") or {}).get("entry") or []
+    if isinstance(entries, dict):
+        entries = [entries]
+    out = []
+    for e in entries:
+        app_id = ((e.get("id") or {}).get("attributes") or {}).get("im:id")
+        if app_id:
+            out.append({"app_id": app_id, "name": _label(e, "im:name"), "price": _label(e, "im:price"),
+                        "genre": ((e.get("category") or {}).get("attributes") or {}).get("label") or ""})
+    return out
+
+
+def appstore_chart(chart="grossing", genre="business", country="us", limit=10):
+    """Top apps in a category. Top-grossing apps are products people demonstrably pay for."""
+    if chart not in APP_CHARTS or genre not in APP_GENRES:
+        raise ValueError(f"chart must be one of {list(APP_CHARTS)}, genre one of {list(APP_GENRES)}")
+    payload = get_json(f"https://itunes.apple.com/{country}/rss/{APP_CHARTS[chart]}/limit={max(1, min(limit, 100))}"
+                       f"/genre={APP_GENRES[genre]}/json", source="appstore", retry_on=(403, 429, 500, 502, 503, 504))
+    return parse_app_chart(payload)
 
 
 def parse_app_reviews(payload, app_id, country="us", app_name="", max_rating=5, query=""):
@@ -282,6 +334,12 @@ def github_search_repos(query, limit=10, sort="stars"):
     payload = gh_get("search/repositories", {"q": query, "sort": sort, "order": "desc",
                                              "per_page": max(1, min(limit, 50))})
     return parse_repos(payload)
+
+
+def github_new_repos(days=30, min_stars=300, limit=20):
+    """Repositories created recently that already have many stars: a rough technology-trend list."""
+    after = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%d")
+    return github_search_repos(f"created:>{after} stars:>{min_stars}", limit=limit)
 
 
 def parse_issues(payload, query=""):

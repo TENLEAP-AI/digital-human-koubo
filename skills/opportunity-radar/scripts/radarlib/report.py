@@ -112,7 +112,8 @@ def card(opp, s, hist, evidence, oss_cands, zh):
     L += ["", f"## 证据（{len(evidence)} 条）", ""]
     for e in evidence[:12]:
         sig = "、".join(x["id"] for x in e["signals"]) or "无信号词"
-        L.append(f"- 「{' '.join((e.get('quote') or '').split())}」 — {e['source']} · {e.get('author') or '匿名'} · "
+        hand = "（代理录入，脚本未抓取原页）" if e.get("kind") == "manual" else ""
+        L.append(f"- 「{' '.join((e.get('quote') or '').split())}」 — {e['source']}{hand} · {e.get('author') or '匿名'} · "
                  f"{(e.get('created_at') or '')[:10]} · {sig} · [原文]({e['url']})")
     if len(evidence) > 12:
         L.append(f"- 另有 {len(evidence) - 12} 条，见数据库。")

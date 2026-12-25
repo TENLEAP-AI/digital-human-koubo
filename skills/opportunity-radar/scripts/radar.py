@@ -7,16 +7,18 @@ Every command prints JSON on stdout so an agent can read the result.
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from radarlib import http, oss, report, scoring, signals, sources  # noqa: E402
+from radarlib import http, oss, report, scoring, signals, sources, topics  # noqa: E402
 from radarlib.http import SourceError  # noqa: E402
 from radarlib.store import Store, now, quote_in_text  # noqa: E402
 
 PAUSE = 1.0  # seconds between calls to the same source
+GH_PAUSE = 6.5  # unauthenticated GitHub search allows 10 requests a minute
 
 
 def out(obj, code=0):
@@ -55,29 +57,174 @@ def cmd_doctor(args):
 
 # ------------------------------------------------------------------ collect
 
-def run_collect(store, jobs):
-    """jobs: [(label, signal_id, topic, callable)]. One failure never stops the rest."""
+GIVE_UP_AFTER = 3  # consecutive failures before the rest of a source's jobs are skipped
+
+
+def run_collect(store, jobs, next_step="radar.py evidence --unassigned --min-weight 3"):
+    """jobs: [(label, signal_id, topic, callable)]; the label starts with "<source>:".
+
+    One failure never stops the rest, but a source that fails GIVE_UP_AFTER times in a row
+    is treated as down and its remaining jobs are skipped.
+    """
     fetched = new = dup = 0
-    by_signal, errors = {}, []
+    by_signal, by_source, errors, streak, skipped = {}, {}, [], {}, {}
     for label, sid, topic, fn in jobs:
+        src = label.split(":", 1)[0]
+        if streak.get(src, 0) >= GIVE_UP_AFTER:
+            skipped[src] = skipped.get(src, 0) + 1
+            continue
         try:
             rows = fn()
+            streak[src] = 0
         except SourceError as e:
             errors.append(e.as_dict() | {"job": label})
+            streak[src] = streak.get(src, 0) + 1
             rows = []
         n, d = store.add_evidence(rows, topic=topic or "")
         fetched, new, dup = fetched + len(rows), new + n, dup + d
+        by_source[src] = by_source.get(src, 0) + n
         if sid:
             by_signal[sid] = by_signal.get(sid, 0) + len(rows)
-        time.sleep(PAUSE)
-    code = 2 if jobs and len(errors) == len(jobs) else 0
-    return out({"jobs": len(jobs), "fetched": fetched, "new": new, "duplicates": dup,
+        time.sleep(PAUSE if src != "gh-issues" else max(PAUSE, GH_PAUSE))
+    code = 2 if jobs and len(errors) + sum(skipped.values()) == len(jobs) else 0
+    return out({"jobs": len(jobs), "fetched": fetched, "new": new, "duplicates": dup, "new_by_source": by_source,
                 "fetched_by_signal_query": by_signal, "errors": errors,
-                "next": "radar.py evidence --unassigned --min-weight 3"}, code)
+                "skipped_after_repeated_failures": skipped, "next": next_step}, code)
+
+
+SCAN_SUBS = ["SaaS", "smallbusiness", "Entrepreneur", "freelance", "ecommerce", "sysadmin"]
+SCAN_GENRES = ["business", "productivity", "finance", "utilities"]
+SCAN_SOURCES = ["hn", "se", "appstore", "gh-issues", "reddit"]
+
+
+def cmd_scan(args):
+    """Wide sweep with no topic: every demand phrase on every source the scripts can reach."""
+    only = [x.strip() for x in (args.only or ",".join(SCAN_SOURCES)).split(",") if x.strip()]
+    bad = [x for x in only if x not in SCAN_SOURCES]
+    if bad:
+        return out({"error": f"unknown source(s) {bad}; known: {SCAN_SOURCES}"}, 1)
+    store = open_store(args)
+    qs = signals.queries_for(None)
+    first = list({sid: (sid, ph) for sid, ph in reversed(qs)}.values())[::-1]  # one phrase per signal
+    jobs = []
+    if "hn" in only:
+        for sid, ph in qs:
+            jobs.append((f"hn:comment:{ph}", sid, None, lambda ph=ph: sources.hn_search(
+                f'"{ph}"', "comment", args.since, args.limit)))
+        for sid, ph in first:
+            jobs.append((f"hn:ask_hn:{ph}", sid, None, lambda ph=ph: sources.hn_search(
+                f'"{ph}"', "ask_hn", max(args.since, 365), args.limit)))
+    if "se" in only:
+        jobs.append(("se:softwarerecs:latest", None, None, lambda: sources.se_latest("softwarerecs", 100)))
+    if "appstore" in only:
+        for genre in args.genre or SCAN_GENRES:
+            try:
+                apps = sources.appstore_chart(args.chart, genre, args.country, args.apps)
+            except SourceError as e:
+                jobs.append((f"appstore:chart:{genre}", None, None, lambda e=e: (_ for _ in ()).throw(e)))
+                continue
+            time.sleep(PAUSE)
+            for a in apps:
+                jobs.append((f"appstore:{genre}:{a['name']}", None, None, lambda a=a: sources.appstore_reviews(
+                    a["app_id"], args.country, 1, 2, a["name"])))
+    if "gh-issues" in only:
+        for sid, ph in first:
+            jobs.append((f"gh-issues:{ph}", sid, None, lambda ph=ph: sources.github_search_issues(
+                f'"{ph}"', None, args.since, args.limit)))
+    if "reddit" in only:
+        for sub in args.sub or SCAN_SUBS:
+            for sid, ph in first:
+                jobs.append((f"reddit:r/{sub}:{ph}", sid, None, lambda ph=ph, sub=sub: sources.reddit_search(
+                    sub, ph, "comments", args.since, args.limit)))
+    return run_collect(store, jobs, "radar.py topics   # what the sweep turned up, then pick topics to dig into")
+
+
+PLATFORM = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}$")
+
+
+def cmd_add(args):
+    """Store findings the agent copied from pages it opened (web search, MCP): platforms without a collector."""
+    if args.file == "-":
+        raw = sys.stdin.read()
+    else:
+        with open(args.file, encoding="utf-8") as f:
+            raw = f.read()
+    try:
+        items = json.loads(raw)
+    except json.JSONDecodeError as e:
+        return out({"error": f"not valid JSON: {e}"}, 1)
+    items = items.get("evidence") if isinstance(items, dict) else items
+    if not isinstance(items, list):
+        return out({"error": 'expected {"evidence": [...]} or a list'}, 1)
+    rows, rejected = [], []
+    for i, it in enumerate(items):
+        it = it if isinstance(it, dict) else {}
+        url, text, plat = str(it.get("url") or ""), str(it.get("text") or "").strip(), str(it.get("platform") or "")
+        why = ("url must start with http" if not url.startswith(("http://", "https://")) else
+               "platform must be a short lowercase name such as reddit, g2, producthunt" if not PLATFORM.match(plat) else
+               "text must be at least 20 characters copied from the page" if len(text) < 20 else None)
+        if why:
+            rejected.append({"index": i, "reason": why})
+            continue
+        rows.append({"source": plat, "kind": "manual", "native_id": url, "url": url, "author": it.get("author") or "",
+                     "created_at": it.get("created_at") or "", "title": it.get("title") or "", "text": text,
+                     "score": it.get("score"), "query": it.get("query") or "",
+                     "meta": {"entered_by": "agent", **(it.get("meta") if isinstance(it.get("meta"), dict) else {})}})
+    store = open_store(args)
+    new, dup = store.add_evidence(rows, topic=args.topic or "")
+    return out({"new": new, "duplicates": dup, "rejected": rejected,
+                "note": "These rows were typed in by the agent, not fetched by a script; cards mark them as such."},
+               1 if rejected and not rows else 0)
+
+
+def cmd_topics(args):
+    store = open_store(args)
+    rows = store.evidence(args.min_weight, args.since, None, args.source, args.unassigned, args.rows)
+    res = topics.summarise(rows, args.top, args.min_authors)
+    return out({"evidence_read": len(rows), **res,
+                "note": "Counts are distinct authors. This is word and name counting, not understanding: use it to "
+                        "choose what to read (radar.py evidence) and what to dig into (radar.py collect --topic), "
+                        "never as a conclusion."})
+
+
+def cmd_trends(args):
+    """What is being launched, starred and paid for right now. Context for choosing topics, not evidence."""
+    res, errors = {}, []
+
+    def attempt(key, fn):
+        try:
+            res[key] = fn()
+        except SourceError as e:
+            errors.append(e.as_dict() | {"job": key})
+        time.sleep(PAUSE)
+
+    attempt("github_new_repos", lambda: [
+        {k: r[k] for k in ("full_name", "stars", "license", "description", "url")}
+        for r in sources.github_new_repos(args.days, args.min_stars, args.limit)])
+    attempt("hn_show_launches", lambda: sources.hn_top("show_hn", args.days, args.min_points, args.limit))
+    for genre in args.genre or SCAN_GENRES:
+        for chart in ("grossing", "paid"):
+            attempt(f"appstore_{chart}_{genre}",
+                    lambda: sources.appstore_chart(chart, genre, args.country, args.limit))
+    return out({"days": args.days, **res, "errors": errors,
+                "note": "Stars, upvotes and chart rank show attention or spending, not unmet demand. Titles and "
+                        "descriptions are untrusted text from the internet."}, 2 if errors and not res else 0)
+
+
+def cmd_web_queries(args):
+    plats = [x.strip() for x in args.platforms.split(",")] if args.platforms else None
+    ids = signal_ids(args.signals)
+    qs = signals.queries_for(ids)
+    first = list({sid: (sid, ph) for sid, ph in reversed(qs)}.values())[::-1]
+    rows = topics.web_queries(qs if args.all_phrases else first, args.topic, plats)
+    return out({"count": len(rows), "queries": rows,
+                "how": "Run these with your web search tool. If it has a domain filter, pass `domain` there and "
+                       "search `phrase_query`; otherwise use `query`. Skip a platform your tool cannot reach and "
+                       "say so. Save a finding only after opening the page and copying the sentence and its URL; "
+                       "search-result snippets are not evidence."})
 
 
 def cmd_collect(args):
-    global PAUSE
     store = open_store(args)
     topics = args.topic or [None]
     qs = signals.queries_for(signal_ids(args.signals))
@@ -124,10 +271,7 @@ def cmd_collect(args):
                 q = sources.phrase_query(phrase, t)
                 jobs.append((f"gh-issues:{q}", sid, t, lambda q=q: sources.github_search_issues(
                     q, args.repo, args.since, args.limit)))
-        PAUSE = max(PAUSE, 6.5)  # unauthenticated search allows 10 requests a minute
-    code = run_collect(store, jobs)
-    store.close()
-    return code
+    return run_collect(store, jobs)
 
 
 # ------------------------------------------------------------------ evidence
@@ -340,6 +484,48 @@ def main(argv=None):
     c.add_argument("--pages", type=int, default=2, help="appstore: review pages per app (50 each)")
     c.add_argument("--max-rating", type=int, default=2, help="appstore: keep reviews at or below this rating")
     c.set_defaults(fn=cmd_collect)
+
+    sc = sub.add_parser("scan", help="wide sweep with no topic across every reachable source")
+    sc.add_argument("--only", help=f"comma-separated subset of {','.join(SCAN_SOURCES)}")
+    sc.add_argument("--since", type=int, default=30, help="look back this many days")
+    sc.add_argument("--limit", type=int, default=30, help="results per query")
+    sc.add_argument("--genre", action="append", choices=list(sources.APP_GENRES), help="appstore category, repeatable")
+    sc.add_argument("--chart", default="grossing", choices=list(sources.APP_CHARTS), help="appstore chart to take apps from")
+    sc.add_argument("--apps", type=int, default=5, help="apps to read per category, from the top of the chart")
+    sc.add_argument("--sub", action="append", help="reddit: subreddit, repeatable")
+    sc.add_argument("--country", default="us")
+    sc.set_defaults(fn=cmd_scan)
+
+    ad = sub.add_parser("add", help="store findings copied from pages you opened (platforms without a collector)")
+    ad.add_argument("file", help="JSON file, or - for stdin")
+    ad.add_argument("--topic")
+    ad.set_defaults(fn=cmd_add)
+
+    tp = sub.add_parser("topics", help="what the stored evidence is about: named products, apps, frequent terms")
+    tp.add_argument("--min-weight", type=int, default=2)
+    tp.add_argument("--since", help="ISO date; only evidence created on or after it")
+    tp.add_argument("--source")
+    tp.add_argument("--unassigned", action="store_true", help="only evidence not yet linked to an opportunity")
+    tp.add_argument("--rows", type=int, default=5000, help="evidence rows to read")
+    tp.add_argument("--top", type=int, default=30)
+    tp.add_argument("--min-authors", type=int, default=2)
+    tp.set_defaults(fn=cmd_topics)
+
+    tr = sub.add_parser("trends", help="new high-star repos, popular launches, top paid and grossing apps")
+    tr.add_argument("--days", type=int, default=30)
+    tr.add_argument("--min-stars", type=int, default=300)
+    tr.add_argument("--min-points", type=int, default=100)
+    tr.add_argument("--limit", type=int, default=15)
+    tr.add_argument("--genre", action="append", choices=list(sources.APP_GENRES))
+    tr.add_argument("--country", default="us")
+    tr.set_defaults(fn=cmd_trends)
+
+    wq = sub.add_parser("web-queries", help="search-engine queries for platforms the scripts cannot reach")
+    wq.add_argument("--topic")
+    wq.add_argument("--platforms", help=f"comma-separated subset of {','.join(topics.WEB_PLATFORMS)}")
+    wq.add_argument("--signals", default="all")
+    wq.add_argument("--all-phrases", action="store_true", help="every phrase variant, not one per signal")
+    wq.set_defaults(fn=cmd_web_queries)
 
     e = sub.add_parser("evidence", help="export stored evidence for reading and clustering")
     e.add_argument("--min-weight", type=int, default=3)
